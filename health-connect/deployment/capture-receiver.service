@@ -1,0 +1,23 @@
+[Unit]
+Description=Capture Health Connect ingestion (loopback only)
+After=network.target
+
+[Service]
+User=capture-health
+Group=capture-health
+WorkingDirectory=/opt/capture
+StateDirectory=capture-health
+StateDirectoryMode=0700
+UMask=0077
+LoadCredential=upload-token:/etc/capture/upload-token
+Environment=HEALTH_DB=/var/lib/capture-health/telemetry.sqlite3
+Environment=HEALTH_TOKEN_FILE=%d/upload-token
+ExecStart=/opt/capture/.venv/bin/python -B -m receiver.server
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

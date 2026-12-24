@@ -1,0 +1,92 @@
+import type { Trace } from "./diagnostics.ts";
+import type { Context } from "@earendil-works/pi-roam/v1";
+import type {
+  AgentConversation,
+  EntriesQuery,
+} from "@earendil-works/pi-roam/v1/sessions";
+import type { Held } from "@earendil-works/pi-roam/v1/web";
+import type { Feed, Message } from "./dispatcher.ts";
+
+// Do not expose sender metadata, reasoning, tool results, or mention expansions to voice.
+export function message(raw: unknown): Message[] {
+  const entry = raw as {
+    id: number;
+    data?: { chat?: unknown };
+    model?: [{ role: string; stopReason?: string; content: unknown }];
+  } | null;
+  const m = entry?.model?.[0];
+  if (
+    !entry ||
+    !Number.isSafeInteger(entry.id) ||
+    !m ||
+    !Array.isArray(m.content)
+  )
+    return [];
+  const parts = m.content;
+  if (m.role === "user") {
+    const said = parts[entry.data?.chat ? 2 : 1];
+    if (
+      said?.type === "text" &&
+      typeof said.text === "string" &&
+      parts[0]?.text?.startsWith("<sender")
+    )
+      return [{ id: entry.id, role: "user", text: said.text }];
+  }
+  if (m.role !== "assistant" || m.stopReason !== "stop") return [];
+  const text = parts
+    .filter((p) => p?.type === "text" && typeof p.text === "string")
+    .map((p) => p.text)
+    .join("");
+  return text.trim() ? [{ id: entry.id, role: "assistant", text }] : [];
+}
+export function roamFeed(
+  held: Held<typeof AgentConversation>,
+  ctx: Context,
+  trace?: Trace,
+): Feed {
+  return {
+    async history() {
+      const reader = held.can.read;
+      if (!reader) throw Error("Read access required");
+      // Pi returns pages oldest-first, even for a descending scan. Bounds are inclusive.
+      const messages: Message[] = [];
+      let maxEntry: EntriesQuery["maxEntry"];
+      for (let n = 0; n < 12; n++) {
+        const page = await reader.entries(
+          {
+            order: "descending",
+            limit: 40,
+            ...(maxEntry === undefined ? {} : { maxEntry }),
+          },
+          ctx,
+        );
+        const extracted = page.items.flatMap(message);
+        trace?.("feed.page", {
+          pages: n + 1,
+          count: page.items.length,
+          more: Number(page.more),
+          users: extracted.filter((m) => m.role === "user").length,
+          answers: extracted.filter((m) => m.role === "assistant").length,
+        });
+        messages.unshift(...extracted);
+        const first = (page.items[0] as { id?: number } | undefined)?.id;
+        if (!page.more || !first || first <= 1 || messages.length >= 20) break;
+        maxEntry = (first - 1) as EntriesQuery["maxEntry"];
+      }
+      return messages;
+    },
+    async submit(text, delivery, requestId) {
+      const sender = held.can.send;
+      if (!sender) throw Error("Send access required");
+      await sender.submit(
+        {
+          parts: [text],
+          to: "agent",
+          whenBusy: delivery === "queue" ? "followUp" : "steer",
+          requestId,
+        },
+        ctx,
+      );
+    },
+  };
+}

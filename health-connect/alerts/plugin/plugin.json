@@ -1,0 +1,7 @@
+{
+  "name": "raccoon.alerts",
+  "title": "Capture notifications",
+  "description": "Owner-only incident inbox and active alerts. No model or transcript access.",
+  "version": "0.1.0",
+  "requires": ["pi.transcript"]
+}

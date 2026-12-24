@@ -1,0 +1,18 @@
+[Unit]
+Description=Capture incident lookup and acknowledgement
+
+[Service]
+User=capture-alerts
+Group=capture-alerts
+StateDirectory=capture-alerts
+StateDirectoryMode=0700
+UMask=0077
+StandardInput=socket
+StandardOutput=socket
+ExecStart=/usr/bin/python3 -I -B /opt/capture/alerts/inbox.py /var/lib/capture-alerts serve
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RuntimeMaxSec=10

@@ -1,0 +1,256 @@
+.panel {
+  position: fixed;
+  z-index: 10000;
+  top: 52px;
+  right: 12px;
+  width: min(365px, calc(100vw - 24px));
+  max-height: calc(100dvh - 74px);
+  overflow: auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid #ffffff24;
+  border-radius: 18px;
+  background: #1a1e27;
+  color: #edf0f7;
+  box-shadow: 0 12px 60px #0006;
+  font: 14px/1.45 system-ui;
+  color-scheme: dark;
+  overflow-wrap: anywhere;
+}
+.panel > * {
+  flex: none;
+}
+.panel header,
+.panel footer {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.panel header strong {
+  font-size: 17px;
+  margin-right: auto;
+}
+.panel small {
+  color: #bac2d3;
+  font-size: 12px;
+}
+.panel button {
+  background: #292f3b;
+  border: 1px solid #ffffff18;
+  color: inherit;
+  padding: 7px 10px;
+  border-radius: 9px;
+  font: inherit;
+  min-width: 0;
+}
+.panel button {
+  cursor: pointer;
+}
+.panel button:hover {
+  filter: brightness(1.18);
+}
+.panel button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.panel footer button {
+  flex: 1;
+}
+.panel button.end {
+  background: #713442;
+}
+.captions,
+.question {
+  overflow: auto;
+  max-height: 185px;
+  border-radius: 10px;
+  padding: 10px;
+  background: #12161e;
+}
+.panel p {
+  margin: 4px 0 7px;
+}
+.panel b {
+  color: #9ce3d3;
+}
+.question {
+  white-space: pre-wrap;
+  border: 1px solid #edc781;
+}
+.question footer {
+  margin-top: 12px;
+}
+.panel [role="alert"] {
+  color: #ffb1b1;
+}
+.mic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  border: 0;
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  transition: background 0.15s;
+}
+.mic:hover,
+.strip:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.mic[data-phase="live"],
+.mic[data-phase="muted"] {
+  color: #e95356;
+  background: #e953561c;
+}
+.mic[data-phase="connecting"] {
+  color: #d39a43;
+  background: #d39a431c;
+}
+
+.strip {
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  border: 0;
+  border-radius: 12px;
+  padding: 4px 6px;
+  gap: 1.5px;
+}
+.strip span {
+  font: 500 11px/1 system-ui;
+  margin-right: 4px;
+}
+.strip i {
+  display: block;
+  width: 2.5px;
+  height: 21px;
+  border-radius: 4px;
+  transform: scaleY(0.12);
+  background: currentColor;
+  transition: transform 55ms linear;
+}
+.strip i[data-side="idle"] {
+  opacity: 0.45;
+}
+.strip i[data-side="You"] {
+  color: #15b998;
+}
+.strip i[data-side="Pi"] {
+  color: #a477ed;
+}
+@media (prefers-reduced-motion: reduce) {
+  .strip i {
+    transition: none;
+  }
+}
+@media (max-width: 540px) {
+  .strip i {
+    width: 2px;
+  }
+  .strip i:nth-last-child(n + 13) {
+    display: none;
+  }
+}
+.preferences select,
+.preferences input,
+.key button {
+  font: inherit;
+  color: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  padding: 6px 9px;
+  border-radius: 8px;
+  max-width: min(43vw, 190px);
+  min-width: 0;
+}
+.preferences option {
+  color: CanvasText;
+  background: Canvas;
+}
+.key {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  max-width: min(48vw, 255px);
+}
+.key input {
+  flex: 1;
+}
+.key button {
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.returnCall {
+  position: fixed;
+  bottom: 18px;
+  right: 18px;
+  z-index: 9999;
+  background: #172b2b;
+  color: #9ce3d3;
+  padding: 10px 14px;
+  border: 1px solid #9ce3d341;
+  border-radius: 20px;
+  cursor: pointer;
+}
+.history {
+  margin: 20px 0;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.history form {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.history button,
+.history textarea {
+  font: inherit;
+  color: inherit;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 8px;
+  padding: 7px 10px;
+  margin: 4px 0;
+  text-align: left;
+  max-width: 100%;
+  cursor: pointer;
+}
+.history > button {
+  display: block;
+  width: 100%;
+}
+.history button:disabled {
+  opacity: 0.55;
+}
+.history textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 90px;
+  cursor: text;
+}
+.entries {
+  max-height: 46vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.entries > div {
+  padding: 10px 0;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+.entries p {
+  white-space: pre-wrap;
+  margin: 5px 0;
+}

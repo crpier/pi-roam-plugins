@@ -1,0 +1,142 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  useMe,
+  useHeld,
+  useAction,
+  RowNote,
+} from "@earendil-works/pi-roam/v1/web";
+import { accountSetup } from "./contract.ts";
+import { slots, port } from "./options.ts";
+export function Setup() {
+  const me = useMe();
+  return me?.kind === "person" && me.owner ? (
+    <div style={{ padding: 16, overflowWrap: "anywhere" }}>
+      <RowNote>
+        Enables owner-only sessions with this tool switched on. Results can
+        reach the model and remain in history. Credentials are encrypted by Pi
+        Secrets. Only connect on a trusted Pi.
+      </RowNote>
+      {port !== 0 && (
+        <RowNote>
+          Choose your Google Desktop OAuth client JSON. Google redirects to
+          127.0.0.1:{port} on the Pi. For a remote Pi, first forward that
+          loopback port over SSH. Use the same Google account for every grant in
+          this plugin. Account identity is not checked. Finish within five
+          minutes.
+        </RowNote>
+      )}
+      {slots.map((slot) => (
+        <Connection key={slot.id} slot={slot} />
+      ))}
+      <RowNote>
+        Disconnect removes local access, not history, cached data or the
+        provider's grant. Revoke at the provider separately.
+      </RowNote>
+    </div>
+  ) : (
+    <RowNote>Owner required.</RowNote>
+  );
+}
+function Connection({ slot }: { slot: (typeof slots)[number] }) {
+  const state = useHeld(accountSetup, {}, [] as const),
+    held = state.kind === "ready" ? state.held : undefined,
+    api = held?.plain;
+  const { run, overlap, pending } = useAction(held);
+  const field = useRef<HTMLInputElement>(null);
+  const [status, set] = useState("loading"),
+    [message, note] = useState(""),
+    [url, link] = useState("");
+  useEffect(() => {
+    if (!api) return;
+    let live = true;
+    void overlap((c) =>
+      api.configure({ slot: slot.id, action: "status", value: "" }, c),
+    ).then((r) => {
+      if (live) set(r.kind === "done" ? r.value : "unavailable");
+    });
+    return () => {
+      live = false;
+    };
+  }, [api, overlap, slot.id]);
+  async function act(action: string) {
+    if (!api) return;
+    note("");
+    try {
+      let value = "";
+      if (action === "begin" && field.current) {
+        const file = field.current.files?.[0];
+        if (!file || file.size > 16384) {
+          note("Select a Desktop client JSON file.");
+          return;
+        }
+        value = await file.text();
+        field.current.value = "";
+        if (!value) return;
+      }
+      const r = await run((c) =>
+        api.configure({ action, value, slot: slot.id }, c),
+      );
+      if (r.kind !== "done") throw Error();
+      const v = r.value;
+      if (v.startsWith("https://accounts.google.com/o/oauth2/v2/auth?")) {
+        link(v);
+        return;
+      }
+      if (v === "configured" || v === "empty") {
+        set(v);
+        link("");
+      } else {
+        if (v !== "Waiting for Google consent.") link("");
+        note(v);
+      }
+    } catch {
+      note("Setup unavailable. Reopen settings.");
+    }
+  }
+  return (
+    <fieldset
+      disabled={pending || !api}
+      style={{
+        marginBlock: 16,
+        padding: 12,
+        border: "1px solid currentColor",
+        borderRadius: 8,
+        minWidth: 0,
+      }}
+    >
+      <legend>{slot.label}</legend>
+      {status === "configured" ? (
+        <>
+          Configured ·{" "}
+          <button onClick={() => void act("remove")}>Disconnect</button>
+        </>
+      ) : status !== "empty" ? (
+        status
+      ) : url ? (
+        <>
+          <a target="_blank" rel="noopener noreferrer" href={url}>
+            Authorize with Google ↗
+          </a>
+          <p>After consenting, return here.</p>
+          <button onClick={() => void act("finish")}>
+            Finish connection
+          </button>{" "}
+          <button onClick={() => void act("cancel")}>Cancel</button>
+        </>
+      ) : (
+        <>
+          <input
+            aria-label={slot.label}
+            style={{ maxWidth: "100%" }}
+            ref={field}
+            type="file"
+            autoComplete="off"
+            accept=".json"
+          />
+          <button onClick={() => void act("begin")}>Start connection</button>
+        </>
+      )}
+      <p role="status">{message}</p>
+    </fieldset>
+  );
+}

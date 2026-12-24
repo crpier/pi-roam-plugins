@@ -1,0 +1,14 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "crpier.voice",
+  "version": "0.1.0",
+  "title": "Pi Voice",
+  "description": "Talk to your Pi threads using OpenAI Live or Realtime.",
+  "requires": [
+    "pi.sessions",
+    "pi.chrome",
+    "pi.transcript",
+    "pi.preferences",
+    "pi.secrets"
+  ]
+}

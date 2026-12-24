@@ -1,0 +1,17 @@
+[Unit]
+Description=Read-only Health Connect projections
+After=capture-receiver.service
+
+[Service]
+User=capture-health
+Group=capture-health
+StandardInput=socket
+StandardOutput=socket
+Environment=HEALTH_ZONE=UTC
+ExecStart=/usr/bin/python3 -I -B /opt/capture/analytics/reader.py /var/lib/capture-health/telemetry.sqlite3 /var/lib/capture-health/last-contact
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RuntimeMaxSec=25

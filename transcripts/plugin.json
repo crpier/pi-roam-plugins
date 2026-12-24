@@ -1,0 +1,12 @@
+{
+  "name": "raccoon.transcripts",
+  "title": "Video Transcripts",
+  "description": "Cached public video transcripts with timestamped segments via Supadata auto mode.",
+  "requires": [
+    "pi.harness",
+    "pi.preferences",
+    "pi.secrets",
+    "pi.sessions"
+  ],
+  "version": "0.2.0"
+}

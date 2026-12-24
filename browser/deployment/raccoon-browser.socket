@@ -1,0 +1,13 @@
+[Unit]
+Description=Private Pi browser requests
+
+[Socket]
+ListenStream=/run/raccoon-browser.sock
+SocketUser=pi-roam
+SocketMode=0600
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

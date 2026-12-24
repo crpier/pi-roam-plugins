@@ -1,0 +1,21 @@
+{
+	"name": "@crpier/pi-roam-goal",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.10.0"
+	},
+	"devDependencies": {
+		"@earendil-works/pi-roam": "1.10.0",
+		"@types/node": "^24.10.0",
+		"typescript": "^5.9.3"
+	},
+	"scripts": {
+		"check": "tsc --noEmit && pi-roam plugin check .",
+		"test": "node --import @earendil-works/pi-roam/v1/testing/register --test test/*.test.ts"
+	},
+	"exports": {
+		"./contract": "./contract.ts"
+	}
+}

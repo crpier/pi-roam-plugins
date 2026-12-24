@@ -1,0 +1,23 @@
+{
+  "name": "crpier-web-tools",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-roam": "^1.10.0"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-roam": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "ipaddr.js": "2.3.0"
+  },
+  "exports": {
+    "./contract.ts": "./contract.ts"
+  }
+}

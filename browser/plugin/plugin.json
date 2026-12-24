@@ -1,0 +1,1 @@
+{"name":"raccoon.browser","title":"Signed-in Browser","description":"Read signed-in pages and manage shopping carts on request.","requires":["pi.harness"],"version":"0.3.0"}

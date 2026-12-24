@@ -1,0 +1,12 @@
+{
+  "name": "raccoon.gmail",
+  "title": "Gmail",
+  "description": "Search and organize Gmail and prepare unsent drafts.",
+  "requires": [
+    "pi.harness",
+    "pi.preferences",
+    "pi.secrets",
+    "pi.sessions"
+  ],
+  "version": "0.3.0"
+}

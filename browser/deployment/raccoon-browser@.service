@@ -1,0 +1,21 @@
+[Unit]
+Description=One isolated graphical browsing request
+
+[Service]
+User=capture-browser
+Group=capture-browser
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+StateDirectory=raccoon-browser
+StateDirectoryMode=0700
+RuntimeDirectory=raccoon-browse
+RuntimeDirectoryMode=0700
+UMask=0077
+StandardInput=socket
+StandardOutput=socket
+ExecStart=/usr/bin/python3 -I -B /opt/pi-browser/home.py /opt/pi-browser/extension
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+NoNewPrivileges=yes
+RuntimeMaxSec=70
+MemoryMax=1800M

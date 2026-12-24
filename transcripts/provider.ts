@@ -1,0 +1,222 @@
+import { randomUUID } from "node:crypto";
+import { bounded, Failure, requireThat as check } from "./http.ts";
+export const slotFor = (_r: unknown) => "key";
+export async function configure(
+  _person: string,
+  _slot: string,
+  action: string,
+  value: string,
+  _signal: AbortSignal,
+): Promise<{ message: string } | { secret: string | null }> {
+  if (action === "remove") return { secret: null };
+  if (action !== "begin" || !/^\S{1,512}$/.test(value))
+    return { message: "Invalid API key" };
+  return { secret: value };
+}
+const video = /^[\w-]{11}$/;
+const paths = new Map([
+  ["x.com", /^\/\w+\/status\/\d+$/],
+  ["tiktok.com", /^\/@[\w.-]+\/video\/\d+$/],
+  ["instagram.com", /^\/(?:p|reel|tv)\/[\w-]+$/],
+  ["facebook.com", /^\/(?:[\w.-]+\/videos|reel)\/\d+$/],
+  ["fb.watch", /^\/[\w-]+$/],
+]);
+function canonical(raw: string) {
+  check(typeof raw === "string" && raw.length <= 2048);
+  const youtube = (id: string) => "https://www.youtube.com/watch?v=" + id;
+  if (video.test(raw)) return youtube(raw);
+  check(
+    /^https:\/\/[a-z\d.-]+\//i.test(raw) && !/[\\\s]/.test(raw),
+    "Use a public HTTPS video permalink",
+  );
+  const url = new URL(raw);
+  let host = url.hostname.replace(/^(www\.|m\.)/, "");
+  const path = url.pathname.replace(/\/+$/, ""),
+    v = url.searchParams.get("v") ?? "";
+  if (host === "youtube.com" || host === "youtu.be") {
+    const id =
+      host === "youtu.be"
+        ? path.slice(1)
+        : path === "/watch"
+          ? v
+          : (path.match(/^\/(?:embed|shorts|live)\/([\w-]+)$/)?.[1] ?? "");
+    check(video.test(id), "Invalid YouTube video ID");
+    return youtube(id);
+  }
+  if (host === "facebook.com" && path === "/watch" && /^\d+$/.test(v))
+    return "https://www.facebook.com/watch/?v=" + v;
+  if (host === "twitter.com") host = "x.com";
+  check(paths.get(host)?.test(path), "Unsupported video URL");
+  return "https://" + host + path;
+}
+type Cache = (
+  source: string,
+  expect: string,
+  state: string,
+  value: string,
+) => Promise<{ state: string; value: string }>;
+type Segment = {
+  text: string;
+  offset: number | null;
+  duration: number | null;
+  lang: string | null;
+};
+type Transcript = {
+  segments: Segment[];
+  lang: string | null;
+  availableLangs: string[];
+  fetchedAt: number;
+};
+function normalize(data: any): Transcript {
+  const items =
+    typeof data.content === "string" ? [{ text: data.content }] : data.content;
+  check(Array.isArray(items), "Invalid transcript");
+  const segments: Segment[] = [];
+  for (const item of items) {
+    check(typeof item.text === "string", "Invalid segment");
+    const text = item.text as string;
+    for (let i = 0; i < text.length;) {
+      let end = i + 2000;
+      if (/[\uD800-\uDBFF]/.test(text[end - 1] ?? "")) end--;
+      segments.push({
+        text: text.slice(i, end),
+        offset: Number.isFinite(item.offset) ? item.offset : null,
+        duration: Number.isFinite(item.duration) ? item.duration : null,
+        lang: typeof item.lang === "string" ? item.lang.slice(0, 40) : null,
+      });
+      i = end;
+    }
+  }
+  check(segments.length, "Empty transcript");
+  return {
+    segments,
+    lang: typeof data.lang === "string" ? data.lang.slice(0, 40) : null,
+    availableLangs: Array.isArray(data.availableLangs)
+      ? data.availableLangs
+          .filter((x: unknown) => typeof x === "string" && x.length <= 40)
+          .slice(0, 150)
+      : [],
+    fetchedAt: Math.floor(Date.now() / 1000),
+  };
+}
+async function handle(
+  r: { url: string; find?: string; cursor?: number },
+  secret: string,
+  signal: AbortSignal,
+  cache: Cache,
+) {
+  const source = canonical(r.url),
+    { find = "", cursor = 0 } = r;
+  check(
+    Number.isSafeInteger(cursor) &&
+      cursor >= 0 &&
+      typeof find === "string" &&
+      find.length <= 150,
+  );
+  const term = find.toLowerCase();
+  function page(data: Transcript, cached: boolean) {
+    const segments = [];
+    let next: number | null = null,
+      size = 0;
+    for (let i = cursor; i < data.segments.length; i++) {
+      const s = data.segments[i]!;
+      if (!s.text.toLowerCase().includes(term)) continue;
+      size += JSON.stringify(s).length;
+      if (segments.length && (size > 13000 || segments.length >= 80)) {
+        next = i;
+        break;
+      }
+      segments.push({ index: i, ...s });
+    }
+    return {
+      ...data,
+      source,
+      cached,
+      status: "ready",
+      segments,
+      total: data.segments.length,
+      next,
+    };
+  }
+  // Commit an owner-scoped, unique submission claim before the billable call.
+  const claim = "submitting:" + randomUUID(),
+    pending = { status: "pending", retryAfterSeconds: 5 };
+  const { state, value } = cursor
+    ? await cache(source, "read", "", "")
+    : await cache(source, "", claim, String(Date.now()));
+  if (state === "ready") return page(JSON.parse(value), true);
+  if (
+    state.startsWith("submitting:") &&
+    state !== claim &&
+    Date.now() - Number(value) < 55000
+  )
+    return pending;
+  check(state, "Not cached. Start at cursor 0");
+  const poll = state === "poll";
+  check(
+    poll || state === claim,
+    "Previous submission failed or unconfirmed. Verify with Supadata; do not resubmit.",
+  );
+  if (poll) check(/^[\w-]{1,200}$/.test(value));
+  const suffix = poll
+    ? "/" + value
+    : "?" + new URLSearchParams({ url: source, text: "false", mode: "auto" });
+  try {
+    const response = await bounded(
+      "https://api.supadata.ai/v1/transcript" + suffix,
+      { headers: { "x-api-key": secret, Accept: "application/json" } },
+      signal,
+      22000,
+    );
+    check(
+      [200, 202].includes(response.status),
+      "Unexpected response; do not resubmit",
+    );
+    let d = JSON.parse(response.text);
+    if (poll) {
+      if (["queued", "active"].includes(d.status)) return pending;
+      if (d.status === "failed") {
+        await cache(source, state, "failed", "");
+        throw new Failure("Transcription job failed");
+      }
+      check(d.status === "completed", "Provider job not ready");
+      d = d.result ?? d;
+    } else if ("jobId" in d) {
+      check(
+        typeof d.jobId === "string" && /^[\w-]{1,200}$/.test(d.jobId),
+        "Invalid job; do not resubmit",
+      );
+      await cache(source, state, "poll", d.jobId);
+      return pending;
+    }
+    const data = normalize(d);
+    const saved = await cache(source, state, "ready", JSON.stringify(data));
+    check(saved.state === "ready", "Job changed");
+    return page(JSON.parse(saved.value), false);
+  } catch (e) {
+    if (!poll) {
+      const refused =
+        e instanceof Failure &&
+        /^http_(400|401|402|403|404|429)$/.test(e.message);
+      await cache(source, state, refused ? "" : "uncertain", "");
+    }
+    throw e;
+  }
+}
+export async function execute(
+  r: Parameters<typeof handle>[0],
+  secret: string,
+  signal: AbortSignal,
+  cache: Cache,
+) {
+  try {
+    return JSON.stringify(await handle(r, secret, signal, cache));
+  } catch (e) {
+    return JSON.stringify({
+      error:
+        e instanceof Failure
+          ? e.message
+          : "Transcript unavailable; submission may be billable. No automatic retry.",
+    });
+  }
+}

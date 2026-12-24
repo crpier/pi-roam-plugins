@@ -1,0 +1,8 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "crpier.inline-widgets",
+  "title": "Inline HTML widgets",
+  "description": "Render sandboxed HTML widgets inline in the transcript.",
+  "version": "0.1.0",
+  "requires": ["pi.harness", "pi.transcript", "pi.html-widgets"]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "raccoon.calendar",
+  "title": "Google Calendar",
+  "description": "Read Calendar and manage personal events.",
+  "requires": [
+    "pi.harness",
+    "pi.preferences",
+    "pi.secrets",
+    "pi.sessions"
+  ],
+  "version": "0.3.0"
+}

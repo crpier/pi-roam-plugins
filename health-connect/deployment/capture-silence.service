@@ -1,0 +1,18 @@
+[Unit]
+Description=Observe only the Capture contact timestamp
+
+[Service]
+Type=oneshot
+User=capture-alerts
+Group=capture-alerts
+StateDirectory=capture-alerts
+StateDirectoryMode=0700
+UMask=0077
+BindReadOnlyPaths=/var/lib/capture-health/last-contact:/run/capture-observation/last-contact
+RuntimeDirectory=capture-observation
+ExecStart=/usr/bin/python3 -I -B /opt/capture/alerts/inbox.py /var/lib/capture-alerts tick /run/capture-observation
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
