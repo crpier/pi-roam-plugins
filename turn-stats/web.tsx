@@ -1,7 +1,6 @@
 import { defineFacet, plugin, Translations } from "@earendil-works/pi-roam/v1";
 import { useMessages, WarningIcon } from "@earendil-works/pi-roam/v1/web";
 import { entryRenderer, type EntryRendererProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import { IDLE_MS } from "./detection.ts";
 import { CacheWarning, type Notice, type TurnStats, TurnStatsEntry, turnstats } from "./plugin.ts";
 import { cacheFraction, severity } from "./stats.ts";
 import styles from "./web.module.css";
@@ -9,8 +8,7 @@ import styles from "./web.module.css";
 // Render historical warnings from before the merge.
 const LegacyWarning = plugin("crpier.cachemiss").entry<Notice>("warning");
 const messages = turnstats.messages({ en: {
-	miss: (tokens: string) => `Cache miss: ~${tokens} tokens`,
-	requestGap: (minutes: string) => `${minutes}m between requests.`,
+	miss: (gap: string, tokens: string) => `Cache miss after ${gap}: ~${tokens} tokens`,
 	extraCost: (usd: string) => ` · ~${usd} extra`,
 	help: "Estimated from prompt size and cache reads on consecutive requests to the same model. A changed prompt prefix can also cause a miss.",
 	label: "Turn stats",
@@ -55,15 +53,22 @@ function duration(ms: number): string {
 	return `${number.format(Math.floor(seconds / 60))}m ${number.format(seconds % 60)}s`;
 }
 
+function requestGap(ms: number): string {
+	const minutes = Math.round(ms / 60_000);
+	if (minutes < 60) return duration(ms);
+	const hours = `${number.format(Math.floor(minutes / 60))}h`;
+	return minutes % 60 ? `${hours} ${number.format(minutes % 60)}m` : hours;
+}
+
 function Warning({ entry: { data } }: EntryRendererProps<Notice>) {
 	const { t } = useMessages(messages);
 	if (!data || data.quiet) return null;
 	const tokens = compact.format(data.tokens);
 	return (
-		<div className={styles.warning} data-cache-miss="" title={data.idleMs >= IDLE_MS ? `${t("requestGap", number.format(Math.round(data.idleMs / 60_000)))} ${t("help")}` : t("help")}>
+		<div className={styles.warning} data-cache-miss="" title={t("help")}>
 			<span aria-hidden="true"><WarningIcon /></span>
 			<span>
-				{t("miss", tokens)}
+				{t("miss", requestGap(data.idleMs), tokens)}
 				{data.extraUsd !== null && data.extraUsd >= 0.01 ? t("extraCost", currency.format(data.extraUsd)) : null}
 			</span>
 		</div>
@@ -132,7 +137,7 @@ function Summary({ entry }: EntryRendererProps<TurnStats>) {
 						</tr></thead>
 						<tbody>{d.missRows.map(row => <tr key={row.request}>
 							<th scope="row">#{row.request} · {row.read ? t("partial") : t("full")}</th>
-							<td>{duration(row.idleMs)}</td><td>{number.format(row.read + row.tokens)}</td>
+							<td>{requestGap(row.idleMs)}</td><td>{number.format(row.read + row.tokens)}</td>
 							<td>{number.format(row.read)}</td><td>{number.format(row.tokens)}</td>
 							<td>{row.extraUsd === null ? t("unknown") : money(row.extraUsd)}</td>
 						</tr>)}</tbody>
