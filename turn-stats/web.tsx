@@ -9,9 +9,9 @@ import styles from "./web.module.css";
 // Render historical warnings from before the merge.
 const LegacyWarning = plugin("crpier.cachemiss").entry<Notice>("warning");
 const messages = turnstats.messages({ en: {
-	miss: (tokens: string) => `Cache miss: ${tokens} estimated missed tokens`,
-	idleMiss: (minutes: string, tokens: string) => `Cache miss after ${minutes}m between requests: ${tokens} estimated missed tokens`,
-	extraCost: (usd: string) => ` (~${usd} extra)`,
+	miss: (tokens: string) => `Cache miss: ~${tokens} tokens`,
+	requestGap: (minutes: string) => `${minutes}m between requests.`,
+	extraCost: (usd: string) => ` · ~${usd} extra`,
 	help: "Estimated from prompt size and cache reads on consecutive requests to the same model. A changed prompt prefix can also cause a miss.",
 	label: "Turn stats",
 	oneMiss: "1 cache miss", manyMisses: (count: string) => `${count} cache misses`,
@@ -60,10 +60,10 @@ function Warning({ entry: { data } }: EntryRendererProps<Notice>) {
 	if (!data || data.quiet) return null;
 	const tokens = compact.format(data.tokens);
 	return (
-		<div className={styles.warning} data-cache-miss="" title={t("help")}>
+		<div className={styles.warning} data-cache-miss="" title={data.idleMs >= IDLE_MS ? `${t("requestGap", number.format(Math.round(data.idleMs / 60_000)))} ${t("help")}` : t("help")}>
 			<span aria-hidden="true"><WarningIcon /></span>
 			<span>
-				{data.idleMs >= IDLE_MS ? t("idleMiss", number.format(Math.round(data.idleMs / 60_000)), tokens) : t("miss", tokens)}
+				{t("miss", tokens)}
 				{data.extraUsd !== null && data.extraUsd >= 0.01 ? t("extraCost", currency.format(data.extraUsd)) : null}
 			</span>
 		</div>
