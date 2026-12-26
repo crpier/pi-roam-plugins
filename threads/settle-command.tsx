@@ -15,10 +15,11 @@ import {
 import { useRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { useLayoutEffect, useRef } from "react";
 import { onSettled, settle } from "./filing.ts";
-import { afterSettle, groupOf } from "./grouping.ts";
+import { afterSettle, filingOf, groupOf } from "./grouping.ts";
 import { messages } from "./messages.ts";
 import { threadsPlugin } from "./plugin.ts";
 import { useThreadLists } from "./threads.tsx";
+import { WakeOnSend } from "./wake-on-send.ts";
 
 export const SettleSession: Command = {
 	id: threadsPlugin.id("settle-session"),
@@ -78,5 +79,10 @@ function CurrentSession({ id, root, start }: { id: WorkspaceId; root: WorkspaceI
 			? () => action.run((ctx) => settle((args, c) => marks.set(args, c), id, facts, ctx))
 			: undefined,
 	);
+	if (facts?.kind === "present") {
+		const { filed, at, until } = filingOf(facts);
+		if (filed === "snoozed" && at > 0 && until > Date.now())
+			return <WakeOnSend key={at} id={id} main={facts.summary?.main} at={at} />;
+	}
 	return null;
 }
