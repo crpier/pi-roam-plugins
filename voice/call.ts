@@ -1,15 +1,120 @@
+import { recovery } from "./recovery.ts";
+import { micConstraints, routeOutput } from "./devices.ts";
+import { setActivity } from "./conversation.ts";
 import { meter } from "./levels.ts";
 import { Protocol, type Handlers } from "./protocol.ts";
 import type { Options } from "./openai.ts";
 type Broker = (
   offer: Options & { sdp: string },
 ) => Promise<{ sdp: string; error: string }>;
-export function startCall(options: Options, broker: Broker, h: Handlers) {
+export function startCall(
+  options: Options,
+  broker: Broker,
+  h: Handlers & { replacing?(): void; ended?(): void },
+) {
+  let stopped = false,
+    muted = false,
+    reconnecting = false,
+    replaced = false;
+  let connection: ReturnType<typeof transport> | undefined;
+  const policy = recovery({
+    waiting() {
+      reconnecting = true;
+      h.trace?.("rtc.wait");
+      setActivity("reconnecting");
+    },
+    resumed() {
+      reconnecting = false;
+      h.trace?.("rtc.resumed");
+      setActivity("listening");
+    },
+    replace() {
+      if (h.tuning?.retry === false) {
+        fail("Voice disconnected. Start a new call.");
+        return;
+      }
+      replaced = true;
+      connection?.close();
+      h.trace?.("rtc.replace", { retry: 1 });
+      h.replacing?.();
+      try {
+        open();
+      } catch {
+        fail("Voice disconnected. Start a new call.");
+      }
+    },
+    exhausted() {
+      fail("Voice disconnected. Start a new call.");
+    },
+  });
+  function close() {
+    if (stopped) return;
+    stopped = true;
+    policy.stop();
+    connection?.close();
+    setActivity("idle");
+    window.removeEventListener("pagehide", leave);
+  }
+  function leave() {
+    close();
+    h.ended?.();
+  }
+  function fail(reason: string) {
+    if (stopped) return;
+    close();
+    setActivity("failed");
+    h.error(reason);
+  }
+  function open() {
+    connection = transport(
+      options,
+      broker,
+      {
+        ...h,
+        error: fail,
+        recovered: replaced,
+        ready() {
+          reconnecting = false;
+          setActivity("listening");
+          h.ready();
+        },
+      },
+      muted,
+      policy,
+    );
+  }
+  setActivity("connecting");
+  try {
+    open();
+  } catch (e) {
+    close();
+    throw e;
+  }
+  window.addEventListener("pagehide", leave);
+  return {
+    close,
+    mute(on: boolean) {
+      muted = on;
+      connection?.mute(on);
+    },
+    announce(title: string, text: string) {
+      return !stopped && !reconnecting && !!connection?.announce(title, text);
+    },
+  };
+}
+function transport(
+  options: Options,
+  broker: Broker,
+  h: Handlers,
+  initiallyMuted: boolean,
+  policy: ReturnType<typeof recovery>,
+) {
+  let muted = initiallyMuted;
   const trace = h.trace;
   const peer = new RTCPeerConnection({ bundlePolicy: "max-bundle" });
   const channel = peer.createDataChannel("oai-events");
   const audio = new Audio();
-  audio.autoplay = true;
+  audio.autoplay = false;
   const levels = meter();
   let mic: MediaStream | undefined,
     closed = false,
@@ -32,6 +137,9 @@ export function startCall(options: Options, broker: Broker, h: Handlers) {
     },
     {
       ...h,
+      playback(on) {
+        audio.muted = on;
+      },
       ready: () => {
         if (!closed) {
           clearTimeout(timeout);
@@ -52,7 +160,6 @@ export function startCall(options: Options, broker: Broker, h: Handlers) {
     audio.srcObject = null;
     channel.close();
     peer.close();
-    window.removeEventListener("pagehide", close);
   }
   function fail(reason: string) {
     if (!closed) {
@@ -60,7 +167,7 @@ export function startCall(options: Options, broker: Broker, h: Handlers) {
       h.error(reason);
     }
   }
-  window.addEventListener("pagehide", close);
+
   channel.onmessage = (e) => {
     try {
       if (typeof e.data === "string") protocol.accept(e.data);
@@ -72,29 +179,45 @@ export function startCall(options: Options, broker: Broker, h: Handlers) {
   };
   channel.onopen = () => trace?.("channel.open");
   channel.onclose = () => {
+    if (closed) return;
     trace?.("channel.close");
+    if (ready && ["disconnected", "failed"].includes(peer.connectionState))
+      return policy.lost();
     fail("Call ended.");
   };
   channel.onerror = () => {
+    if (closed) return;
     trace?.("channel.error");
+    if (ready) return policy.lost();
     fail("Voice channel failed.");
   };
   peer.oniceconnectionstatechange = () =>
     trace?.("rtc.ice", { reason: peer.iceConnectionState });
   peer.onconnectionstatechange = () => {
+    if (closed) return;
     trace?.("rtc.state", { reason: peer.connectionState });
-    if (["closed", "failed", "disconnected"].includes(peer.connectionState))
+    if (ready) policy.state(peer.connectionState);
+    if (
+      peer.connectionState === "closed" ||
+      (!ready && peer.connectionState === "failed")
+    )
       fail("Voice disconnected. Start a new call.");
   };
   peer.ontrack = (e) => {
     if (!closed) {
       trace?.("speaker.track");
       const stream = new MediaStream([e.track]);
-      audio.srcObject = stream;
-      levels?.attach("Pi", stream);
-      void audio
-        .play()
-        .then(() => trace?.("speaker.play"))
+      void routeOutput(audio)
+        .then(
+          async () => {
+            if (closed) return;
+            audio.srcObject = stream;
+            levels?.attach("Pi", stream);
+            await audio.play();
+            trace?.("speaker.play");
+          },
+          () => fail("Selected speaker unavailable. Check Settings → Voice."),
+        )
         .catch(() => {
           trace?.("speaker.failed");
           fail("Allow browser audio playback and try again.");
@@ -106,11 +229,7 @@ export function startCall(options: Options, broker: Broker, h: Handlers) {
       trace?.("mic.request");
       mic = await navigator.mediaDevices.getUserMedia({
         video: false,
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
+        audio: micConstraints(),
       });
     } catch (e) {
       trace?.("mic.denied", {
@@ -126,7 +245,9 @@ export function startCall(options: Options, broker: Broker, h: Handlers) {
     }
     trace?.("mic.ready");
     levels?.attach("You", mic);
+    levels?.mute(muted);
     for (const track of mic.getTracks()) {
+      track.enabled = !muted;
       track.onended = () => fail("Microphone disconnected.");
       peer.addTrack(track, mic);
     }
@@ -157,6 +278,7 @@ export function startCall(options: Options, broker: Broker, h: Handlers) {
   return {
     close,
     mute(on: boolean) {
+      muted = on;
       trace?.("call.mute", { muted: Number(on) });
       levels?.mute(on);
       mic?.getAudioTracks().forEach((t) => {

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "crpier.notifications",
+  "version": "0.1.0",
+  "title": "Notifications",
+  "description": "Keyboard clacks for new session answers, with volume and focus controls.",
+  "requires": ["pi.sessions", "pi.chrome", "pi.preferences"]
+}

@@ -70,6 +70,15 @@ test(
             `(()=>{const b=[...document.querySelectorAll('button')].find(x=>!x.disabled&&x.innerText.includes('${label}'));if(b)b.click();return !!b})()`,
           );
         }
+        await wait(
+          `!!document.querySelector('select[aria-label="Microphone"]') && document.body.innerText.includes('Test mic')`,
+        );
+        await page.browser.evaluate(
+          `(()=>{const model=document.querySelector('select[aria-label="Voice model"]'); model.value='realtime';model.dispatchEvent(new Event('change',{bubbles:true}));return true})()`,
+        );
+        await wait(
+          `!!document.querySelector('select[aria-label="Speech sensitivity"]') && !!document.querySelector('select[aria-label="Pause before replying"]')`,
+        );
         await click("Browse calls");
         await click("Fixture user");
         await wait(`document.body.innerText.includes('Fixture assistant')`);

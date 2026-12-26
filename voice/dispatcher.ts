@@ -1,8 +1,11 @@
-export type Thread = { id: string; title: string };
+import { SessionContext } from "./context.ts";
+import type { Group } from "./groups.ts";
+export type Thread = { id: string; title: string; status?: string; group?: Group };
+export type HistoryOptions = { untilId?: number; needReply?: boolean };
 export type Delivery = "steer" | "queue";
 export type Message = { id: number; role: "user" | "assistant"; text: string };
 export type Feed = {
-  history(): Promise<Message[]>; // chronological, final answers only for assistant
+  history(options?: HistoryOptions): Promise<Message[]>; // chronological, final answers only for assistant
   submit(text: string, delivery: Delivery, requestId: string): Promise<void>;
 };
 const normalize = (s: string) =>
@@ -38,21 +41,17 @@ export class Dispatcher {
     if (!thread) throw Error("Thread unavailable");
     return thread;
   }
-  async read(id: string) {
+  readonly context = new SessionContext();
+  async read(id: string, tool = "read_thread", verbatim = false) {
     this.target(id);
-    const messages = await this.feed(id).history();
-    return {
-      thread: this.target(id),
-      messages: messages.slice(-20).map((m, i, items) => {
-        const text = m.text.replace(/^\[Voice request [a-f0-9-]{36}\] /, "");
-        const limit = i >= items.length - 2 ? 4000 : 400;
-        return {
-          ...m,
-          text: text.slice(0, limit),
-          truncated: text.length > limit,
-        };
-      }),
-    };
+    const history = await this.feed(id).history({
+      needReply: tool === "get_last_reply",
+      untilId:
+        tool === "continue_reading" || tool === "repeat_reading"
+          ? this.context.position()
+          : undefined,
+    });
+    return this.context.read(this.target(id), history, tool, verbatim);
   }
   pending(id: string) {
     return Boolean(this.watches.get(id)?.size);

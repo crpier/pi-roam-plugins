@@ -3,6 +3,6 @@
 	"name": "crpier.goal",
 	"version": "0.1.0",
 	"title": "Goal",
-	"description": "Give a session a verifiable objective and a finite number of automatic follow-ups.",
+	"description": "Give a session a verifiable objective and automatic follow-ups until completion, a blocker or a stop request.",
 	"requires": ["pi.harness", "pi.sessions", "pi.transcript"]
 }

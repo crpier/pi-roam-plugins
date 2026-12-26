@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { Button } from "@earendil-works/elanor-react";
 import { bool, obj, oneOf, str } from "@earendil-works/pi-roam/v1";
 import {
@@ -19,7 +19,46 @@ import type { Options } from "./openai.ts";
 import { voice } from "./plugin.ts";
 import styles from "./voice.module.css";
 import { CallHistory } from "./history-view.tsx";
+import {
+  deviceDefaults,
+  selectDevices,
+  testInput,
+  type DevicePreferences,
+} from "./devices.ts";
 const web = plugin("crpier.voice");
+export const Tuning = web.pageSlot<{
+  sensitivity: "low" | "normal" | "high";
+  pause: "short" | "normal" | "long";
+  retry: boolean;
+}>("voice-tuning", {
+  initial: { sensitivity: "normal", pause: "normal", retry: true },
+  stored: {
+    version: 1,
+    schema: obj({
+      sensitivity: oneOf("low", "normal", "high"),
+      pause: oneOf("short", "normal", "long"),
+      retry: bool(),
+    }),
+  },
+});
+const Devices = web.pageSlot<DevicePreferences>("audio-devices", {
+  initial: deviceDefaults,
+  stored: {
+    version: 1,
+    schema: obj({
+      microphone: str({ max: 512 }),
+      speaker: str({ max: 512 }),
+      echoCancellation: bool(),
+      noiseSuppression: bool(),
+      autoGainControl: bool(),
+    }),
+  },
+});
+export function useVoiceDevices() {
+  const [prefs, set] = usePageSlot(Devices);
+  useLayoutEffect(() => selectDevices(prefs), [prefs]);
+  return [prefs, set] as const;
+}
 export const messages = voice.messages({ en: { section: "Voice" } });
 export const SaveCalls = web.pageSlot<boolean>("save-calls", {
   initial: true,
@@ -83,6 +122,7 @@ function OwnerSettings() {
   const [saveCalls, setSaveCalls] = usePageSlot(SaveCalls);
   const [trace] = usePageSlot(LastTrace);
   const [prefs, set] = usePageSlot(Preferences);
+  const [tuning, tune] = usePageSlot(Tuning);
   const [error, setError] = useState("");
   const key = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -125,6 +165,52 @@ function OwnerSettings() {
             </select>
           }
         />
+        {prefs.engine === "realtime" && (
+          <>
+            <ValueRow
+              label="Speech sensitivity"
+              control={
+                <select
+                  aria-label="Speech sensitivity"
+                  value={tuning.sensitivity}
+                  onChange={(e) =>
+                    tune({
+                      ...tuning,
+                      sensitivity: e.target.value as typeof tuning.sensitivity,
+                    })
+                  }
+                >
+                  <option value="low">Low · noisy room</option>
+                  <option value="normal">Normal</option>
+                  <option value="high">High · quiet voice</option>
+                </select>
+              }
+            />
+            <ValueRow
+              label="Pause before replying"
+              control={
+                <select
+                  aria-label="Pause before replying"
+                  value={tuning.pause}
+                  onChange={(e) =>
+                    tune({
+                      ...tuning,
+                      pause: e.target.value as typeof tuning.pause,
+                    })
+                  }
+                >
+                  <option value="short">Short · 350 ms</option>
+                  <option value="normal">Normal · 500 ms</option>
+                  <option value="long">Long · 900 ms</option>
+                </select>
+              }
+            />
+            <RowNote>
+              Higher sensitivity makes it easier to interrupt Pi, but may pick
+              up background noise.
+            </RowNote>
+          </>
+        )}
         {prefs.engine === "live" && (
           <ValueRow
             label="Delegator model"
@@ -206,6 +292,15 @@ function OwnerSettings() {
           onChange={(updates) => set({ ...prefs, updates })}
         />
         <SwitchRow
+          label="Reconnect after network failure"
+          checked={tuning.retry}
+          onChange={(retry) => tune({ ...tuning, retry })}
+        />
+        <RowNote>
+          If the original connection cannot recover, try one new OpenAI session.
+          API charges apply and spoken context may reset.
+        </RowNote>
+        <SwitchRow
           label="Save call transcripts"
           checked={saveCalls}
           onChange={setSaveCalls}
@@ -222,7 +317,165 @@ function OwnerSettings() {
           text.
         </RowNote>
       </RowList>
+      <AudioSettings />
       <CallHistory />
     </div>
+  );
+}
+function AudioSettings() {
+  const [prefs, set] = useVoiceDevices();
+  const [devices, list] = useState<MediaDeviceInfo[]>([]);
+  const [error, warn] = useState("");
+  const [testing, status] = useState<"off" | "waiting" | "active">("off");
+  const current = useRef<AbortController | null>(null);
+  const gauge = useRef<HTMLMeterElement>(null);
+  const media = navigator.mediaDevices;
+  const canRoute = typeof HTMLMediaElement.prototype.setSinkId === "function";
+  useEffect(() => {
+    if (!media?.enumerateDevices) return;
+    let revision = 0;
+    async function refresh() {
+      const request = ++revision;
+      try {
+        const items = await media.enumerateDevices();
+        if (request === revision)
+          list(
+            items.filter(
+              (item) => item.deviceId && item.deviceId !== "default",
+            ),
+          );
+      } catch {
+        if (request === revision) list([]);
+      }
+    }
+    void refresh();
+    media.addEventListener?.("devicechange", refresh);
+    return () => {
+      revision++;
+      media.removeEventListener?.("devicechange", refresh);
+    };
+  }, [media, testing]);
+  useEffect(() => () => current.current?.abort(), []);
+  function stop() {
+    current.current?.abort();
+    current.current = null;
+    status("off");
+  }
+  function start() {
+    const controller = new AbortController();
+    current.current = controller;
+    warn("");
+    status("waiting");
+    const timeout = setTimeout(stop, 15000);
+    controller.signal.addEventListener("abort", () => clearTimeout(timeout), {
+      once: true,
+    });
+    void testInput(
+      controller.signal,
+      () => status("active"),
+      (value) => {
+        if (gauge.current) gauge.current.value = value;
+      },
+    ).catch(() => {
+      if (controller.signal.aborted) return;
+      stop();
+      warn(
+        "Cannot test this microphone. Check browser permissions or choose another input.",
+      );
+    });
+  }
+  function picker(key: "microphone" | "speaker", label: string) {
+    const options = devices.filter(
+      (item) =>
+        item.kind === (key === "microphone" ? "audioinput" : "audiooutput"),
+    );
+    return (
+      <ValueRow
+        label={label}
+        control={
+          <select
+            aria-label={label}
+            value={prefs[key]}
+            onChange={(event) => {
+              stop();
+              set({ ...prefs, [key]: event.target.value });
+            }}
+          >
+            <option value="">System default</option>
+            {prefs[key] &&
+              !options.some((item) => item.deviceId === prefs[key]) && (
+                <option disabled value={prefs[key]}>
+                  Saved device unavailable
+                </option>
+              )}
+            {options.map((item, index) => (
+              <option value={item.deviceId} key={item.deviceId}>
+                {item.label || `${label} ${index + 1}`}
+              </option>
+            ))}
+          </select>
+        }
+      />
+    );
+  }
+  return (
+    <RowList>
+      {picker("microphone", "Microphone")}
+      {canRoute || prefs.speaker ? (
+        picker("speaker", "Speaker")
+      ) : (
+        <RowNote>
+          Speaker selection follows your system settings in this browser.
+        </RowNote>
+      )}
+      {(
+        [
+          ["echoCancellation", "Echo cancellation"],
+          ["noiseSuppression", "Noise suppression"],
+          ["autoGainControl", "Automatic gain control"],
+        ] as const
+      ).map(([key, label]) => (
+        <SwitchRow
+          key={key}
+          label={label}
+          checked={prefs[key]}
+          onChange={(enabled) => {
+            stop();
+            set({ ...prefs, [key]: enabled });
+          }}
+        />
+      ))}
+      <ValueRow
+        label="Input level"
+        control={
+          <div className={styles.testInput}>
+            {testing === "active" && (
+              <meter
+                aria-label="Microphone level"
+                ref={gauge}
+                min={0}
+                max={1}
+              />
+            )}
+            <Button
+              disabled={!media?.getUserMedia}
+              onClick={testing === "off" ? start : stop}
+            >
+              {testing === "off"
+                ? "Test mic"
+                : testing === "waiting"
+                  ? "Cancel"
+                  : "Stop test"}
+            </Button>
+          </div>
+        }
+      />
+      {error && <RowNote>{error}</RowNote>}
+      <RowNote>
+        Test locally for up to 15 seconds to reveal available devices. No
+        recording or upload. Audio settings apply to the next call where
+        supported.
+      </RowNote>
+    </RowList>
   );
 }

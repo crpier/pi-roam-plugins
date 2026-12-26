@@ -44,6 +44,26 @@ test("only announce the requested thread, once heard", async () => {
   d.markHeard("a", read.messages.at(-1)!.id);
   assert.deepEqual(await d.replies("a"), []);
 });
+test("subagent reports stay out of voice history and preserve one announcement", async () => {
+  const { dispatcher: d, log } = setup();
+  await d.send("a", "research", "queue", "1");
+  for (const id of [2, 3]) {
+    log.a.push(...message({
+      id,
+      data: { author: { kind: "subagent" } },
+      model: [{ role: "user", content: [
+        { type: "text", text: '<sender kind="subagent"/>' },
+        { type: "text", text: "internal report" },
+      ] }],
+    }));
+    assert.equal(log.a.length, 1);
+    assert.deepEqual(await d.replies("a"), []);
+  }
+  log.a.push({ id: 4, role: "assistant", text: "done" });
+  assert.deepEqual((await d.replies("a")).map((r) => r.messageId), [4]);
+  d.markHeard("a", 4);
+  assert.deepEqual(await d.replies("a"), []);
+});
 test("do not attribute an unrelated follow-up to voice", async () => {
   const { dispatcher: d, log } = setup();
   await d.send("a", "test", "queue", "1");

@@ -1,6 +1,7 @@
 """One fixed projection per connection. Never accept SQL against telemetry."""
 
 import os
+import re
 import json, sqlite3, sys, statistics, math
 from bisect import bisect_right
 from contextlib import closing
@@ -475,6 +476,75 @@ def read(db, table, start, days):
     )
 
 
+def window(start, end, offset=0):
+    """Half-open instants; require explicit offsets even for local wall times."""
+
+    def instant(s):
+        if not isinstance(s, str) or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,3})?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",
+            s,
+        ):
+            raise ValueError("use ISO timestamps with UTC offsets")
+        return round(datetime.fromisoformat(s).timestamp() * 1000)
+
+    lo, hi = instant(start), instant(end)
+    if (
+        not 0 < hi - lo <= 31 * 86400000
+        or type(offset) is not int
+        or not 0 <= offset <= 10000000
+    ):
+        raise ValueError("invalid range or offset")
+    return lo, hi
+
+
+def span(start, end, lo, hi):
+    def stamp(ms):
+        return datetime.fromtimestamp(ms / 1000, ZONE).isoformat()
+
+    a, b = max(start, lo), min(end, hi)
+    return dict(
+        start=stamp(start),
+        end=stamp(end),
+        overlap_start=stamp(a),
+        overlap_end=stamp(b),
+        overlap_ms=b - a,
+    )
+
+
+def timeline(db, start, end, offset=0):
+    lo, hi = window(start, end, offset)
+    db.execute("BEGIN")
+    states = [r[0] for r in db.execute("SELECT status FROM hc_sync_state")]
+    # Session bounds, not stage durations: sleep sessions can include awake time.
+    rows = []
+    for a, b, kind, code in db.execute(
+        """
+        SELECT start_time,end_time,'exercise',exercise_type FROM hc_exercise_session_current
+        WHERE start_time < ? AND end_time > ? AND end_time > start_time
+        UNION ALL
+        SELECT start_time,end_time,'sleep',NULL FROM hc_sleep_session_current
+        WHERE start_time < ? AND end_time > ? AND end_time > start_time
+        ORDER BY 1,2,3,4 LIMIT 21 OFFSET ?""",
+        (hi, lo, hi, lo, offset),
+    ):
+        rows.append(
+            dict(
+                kind=kind,
+                title=EXERCISE_TYPES.get(code, "unknown exercise")
+                if kind == "exercise"
+                else "sleep session",
+                **span(a, b, lo, hi),
+            )
+        )
+    return dict(
+        source="health-connect",
+        zone=ZONE.key,
+        baseline_complete=states == ["changes"],
+        rows=rows[:20],
+        next=offset + 20 if len(rows) > 20 else None,
+    )
+
+
 def serve(path):
     try:
         req = json.loads(sys.stdin.buffer.readline(512))
@@ -484,7 +554,11 @@ def serve(path):
             db.execute("PRAGMA trusted_schema=OFF")
             db.execute("PRAGMA query_only=ON")
             db.execute("PRAGMA temp_store=MEMORY")
-            data = read(db, **req)
+            if req.get("table") == "timeline":
+                req.pop("table")
+                data = timeline(db, **req)
+            else:
+                data = read(db, **req)
             if len(sys.argv) > 2:
                 try:
                     data["receiver_contact_age_min"] = max(

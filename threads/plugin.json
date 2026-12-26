@@ -3,5 +3,6 @@
 	"name": "crpier.threads",
 	"version": "0.5.1",
 	"title": "Threads",
-	"description": "A sidebar that groups sessions into Inbox, Working, Snoozed and Settled."
+	"description": "A sidebar that groups sessions into Inbox, Working, Snoozed and Settled.",
+	"requires": ["pi.coding", "pi.sessions"]
 }

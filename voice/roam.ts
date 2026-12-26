@@ -11,7 +11,7 @@ import type { Feed, Message } from "./dispatcher.ts";
 export function message(raw: unknown): Message[] {
   const entry = raw as {
     id: number;
-    data?: { chat?: unknown };
+    data?: { chat?: unknown; author?: { kind?: string } };
     model?: [{ role: string; stopReason?: string; content: unknown }];
   } | null;
   const m = entry?.model?.[0];
@@ -24,6 +24,8 @@ export function message(raw: unknown): Message[] {
     return [];
   const parts = m.content;
   if (m.role === "user") {
+    // Internal reports use the user role but must not supersede a voice request.
+    if (entry.data?.author?.kind === "subagent") return [];
     const said = parts[entry.data?.chat ? 2 : 1];
     if (
       said?.type === "text" &&
@@ -45,7 +47,7 @@ export function roamFeed(
   trace?: Trace,
 ): Feed {
   return {
-    async history() {
+    async history(options) {
       const reader = held.can.read;
       if (!reader) throw Error("Read access required");
       // Pi returns pages oldest-first, even for a descending scan. Bounds are inclusive.
@@ -70,7 +72,13 @@ export function roamFeed(
         });
         messages.unshift(...extracted);
         const first = (page.items[0] as { id?: number } | undefined)?.id;
-        if (!page.more || !first || first <= 1 || messages.length >= 20) break;
+        const enough =
+          options?.untilId !== undefined
+            ? first !== undefined && first <= options.untilId
+            : options?.needReply
+              ? messages.some((m) => m.role === "assistant")
+              : messages.length >= 20;
+        if (!page.more || !first || first <= 1 || enough) break;
         maxEntry = (first - 1) as EntriesQuery["maxEntry"];
       }
       return messages;

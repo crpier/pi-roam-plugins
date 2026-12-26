@@ -24,7 +24,11 @@ it(
 	"delivers follow-ups to a busy worker, deduplicates retries and advances Threads activity",
 	{ timeout: 30_000 },
 	async (t) => {
-		const server = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER], idleMs: 30_000 }, context);
+		// Scheduler must deliver without Transcript or the apps that require it.
+		const server = await testServer({
+			leaveOut: ["transcript", "coding", "onboarding"],
+			plugins: [ROOT, TEST_MODEL_PROVIDER], idleMs: 30_000,
+		}, context);
 		t.after(() => server.close(context));
 		const by = await owner(server, context);
 		const { host } = server;

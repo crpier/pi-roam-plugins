@@ -61,7 +61,7 @@ export function VoiceButton({ where }: ComposerButtonProps) {
     : "Start voice call";
   return (
     <>
-      {(phase === "live" || phase === "muted") && (
+      {active && (
         <Wave muted={phase === "muted"} open={() => actions?.details()} />
       )}
       <button

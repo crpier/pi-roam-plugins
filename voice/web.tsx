@@ -1,6 +1,8 @@
 import { diagnosticSession, type Trace } from "./diagnostics.ts";
 import {
   LastTrace,
+  Tuning,
+  useVoiceDevices,
   SaveCalls,
   KeyReady,
   Preferences,
@@ -12,6 +14,7 @@ import {
 import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
 import {
   defineFacet,
+  withAbortSignal,
   Translations,
   PI_WORKSPACE,
   type SessionId,
@@ -28,6 +31,7 @@ import {
   usePageSlot,
   useMe,
   useSelection,
+  useRegistry,
   useHeld,
   useAction,
   useLinks,
@@ -40,14 +44,25 @@ import {
   type ComposerButtonProps,
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { VoiceButton, bind, unbind, useHasComposer } from "./composer.tsx";
-import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  useSyncExternalStore,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { capture } from "./history.ts";
 import { Broker, Recent, History } from "./contract.ts";
+import { GroupReaders } from "./group-reader.ts";
+import type { ReadGroup } from "./groups.ts";
 import { voice } from "./plugin.ts";
 import { roamFeed } from "./roam.ts";
 import { Control, type Channel } from "./control.ts";
 import { startCall } from "./call.ts";
 
+import { getActivity, subscribeActivity } from "./conversation.ts";
+import { notifications } from "./announcements.ts";
+import { onEntry } from "./subscriptions.ts";
 import styles from "./voice.module.css";
 const screen = { workspace: PI_WORKSPACE, screen: voice.id("threads") };
 function FeedLink({
@@ -55,7 +70,9 @@ function FeedLink({
   session,
   conversation,
   feeds,
+  watch,
 }: {
+  watch?: () => void;
   trace?: Trace;
   session: SessionId;
   conversation: ConversationKey;
@@ -68,6 +85,33 @@ function FeedLink({
   );
   const held = hold.kind === "ready" ? hold.held : undefined;
   const { overlap } = useAction(held);
+  useEffect(() => {
+    const reader = held?.can.read;
+    if (!reader || !watch) return;
+    const controller = new AbortController();
+    const changed = onEntry(watch);
+    let release: (() => void) | undefined;
+    void overlap((ctx) =>
+      reader.view.watch(withAbortSignal(controller.signal, ctx)),
+    ).then((result) => {
+      if (result.kind !== "done") return;
+      const handle = result.value;
+      if (controller.signal.aborted) {
+        void handle.stop();
+        return;
+      }
+      release = () => void handle.stop();
+      changed(handle.value);
+      handle.start(async (event) => {
+        if (!controller.signal.aborted && event.kind === "value")
+          changed(event.value);
+      });
+    });
+    return () => {
+      controller.abort();
+      release?.();
+    };
+  }, [held, watch, overlap]);
   useLayoutEffect(() => {
     if (!held) {
       if (hold.kind === "failed" || hold.kind === "unavailable")
@@ -88,7 +132,8 @@ function FeedLink({
       return result.value;
     }
     feeds.set(session, {
-      history: () => run((ctx) => roamFeed(held, ctx, trace).history()),
+      history: (options) =>
+        run((ctx) => roamFeed(held, ctx, trace).history(options)),
       submit: (...a) => run((ctx) => roamFeed(held, ctx).submit(...a)),
       stop: () =>
         run(async (ctx) => {
@@ -107,6 +152,14 @@ function Voice() {
   return me?.kind === "person" && me.owner ? <Panel key={me.person} /> : null;
 }
 function Panel() {
+  useVoiceDevices();
+  const [tuning] = usePageSlot(Tuning);
+  const activity = useSyncExternalStore(subscribeActivity, getActivity);
+  const [watched, watch] = useState<string[]>([]);
+  const scheduler = useRef<ReturnType<typeof notifications> | undefined>(
+    undefined,
+  );
+  const [notify] = useState(() => () => scheduler.current?.notify());
   const [shown, show] = useState(false),
     [phase, setPhase] = useState<"off" | "connecting" | "live">("off"),
     [muted, mute] = useState(false);
@@ -131,6 +184,8 @@ function Panel() {
     model: model.trim() || "gpt-6-luna",
   };
   const list = useSelection(Recent, screen);
+  const GroupReader = useRegistry(GroupReaders);
+  const readGroup = useRef<ReadGroup | undefined>(undefined);
   const route = useRoute(),
     links = useLinks();
   const current =
@@ -138,6 +193,9 @@ function Panel() {
       ? route.target.workspace
       : undefined;
   const rows = list.kind === "ready" ? list.rows : [];
+  const retryOrigin = useRef<ComposerButtonProps["where"] | undefined>(
+    undefined,
+  );
   const [origin, setOrigin] = useState<ComposerButtonProps["where"]>();
   const { run: loadMore, pending: loading, error: pageError } = useAction();
   const more = list.kind === "ready" && list.moreAfter ? list.more : undefined;
@@ -146,26 +204,33 @@ function Panel() {
   }, [on, more, loading, loadMore, pageError]);
   const [requested, request] = useState<string[]>([]);
   const [feeds] = useState(() => new Map<string, Channel>());
-  const available = rows.map((r) => ({
+  const available = rows.map((r): Pick<typeof r, "row" | "name" | "summary"> & { facts?: typeof r } => ({
     row: r.row,
     name: r.name,
     summary: r.summary,
+    facts: r,
   }));
   const pinned = origin?.session;
   if (pinned && !available.some((r) => r.row === pinned))
     available.unshift({ row: pinned, name: "Starting session", summary: null });
-  const threads = available.map((r) => ({
-    id: r.row,
-    title: r.name,
-    status: r.summary?.run ?? "unknown",
-  }));
+  // Evaluate snooze expiry at tool time, not at the last React render.
+  const threads = () => {
+    const now = Date.now();
+    return available.map((r) => ({
+      id: r.row,
+      title: r.name,
+      status: typeof r.summary?.run === "string" ? r.summary.run : "unknown",
+      group: r.facts ? readGroup.current?.(r.facts, now) : undefined,
+    }));
+  };
+  const groupsReady = () => !!readGroup.current && list.kind === "ready" && !list.moreAfter;
   const [lines, setLines] = useState<{ role: string; text: string }[]>([]);
   const captions = useRef<HTMLDivElement>(null);
   const [question, ask] = useState("");
   const decision = useRef<((answer: boolean) => void) | undefined>(undefined);
-  const latest = useRef({ threads, current, links, updates });
+  const latest = useRef({ threads, groupsReady, current, links, updates });
   useLayoutEffect(() => {
-    latest.current = { threads, current, links, updates };
+    latest.current = { threads, groupsReady, current, links, updates };
   });
   const diagnostics = useRef<ReturnType<typeof diagnosticSession> | undefined>(
     undefined,
@@ -204,6 +269,7 @@ function Panel() {
     setPhase("off");
     mute(false);
     request([]);
+    watch([]);
     setOrigin(undefined);
     setError(reason);
     if (reason) show(true);
@@ -238,14 +304,22 @@ function Panel() {
   }, [lines, shown]);
   useEffect(() => {
     if (phase !== "live" || !updates) return;
-    const tick = () =>
-      void control.current?.check(
+    const c = control.current;
+    if (!c) return;
+    const queue = notifications(() =>
+      c.check(
         (title, text) =>
-          latest.current.updates && !!call.current?.announce(title, text),
-      );
-    const timer = setInterval(tick, 4000);
-    tick();
-    return () => clearInterval(timer);
+          control.current === c &&
+          latest.current.updates &&
+          !decision.current &&
+          !!call.current?.announce(title, text),
+      ),
+    );
+    scheduler.current = queue;
+    return () => {
+      queue.close();
+      scheduler.current = undefined;
+    };
   }, [phase, updates]);
   function append(role: string, text: string) {
     setLines((prev) => {
@@ -321,19 +395,25 @@ function Panel() {
     log.trace("call.start", {
       reason: options.engine,
       pinned: Number(!!where?.session),
-      threads: threads.length,
+      threads: available.length,
       autoSend: Number(handsFree),
       announcements: Number(updates),
     });
     setPhase("connecting");
     show(saveCalls && !archive);
+    retryOrigin.current = where;
     setOrigin(where);
     if (where?.session) request([where.session]);
     const c: Control = new Control(
       {
         trace: log.trace,
-        task: (session, request) => record?.task(session, request),
-        threads: () => latest.current.threads,
+        task: (session, request) => {
+          if (control.current !== c) return;
+          record?.task(session, request);
+          watch((old) => (old.includes(session) ? old : [...old, session]));
+        },
+        threads: () => latest.current.threads(),
+        groupsReady: () => latest.current.groupsReady(),
         current: () => latest.current.current,
         async channel(id) {
           if (!feeds.has(id))
@@ -389,9 +469,16 @@ function Panel() {
         {
           trace: log.trace,
           origin: where?.session,
+          tuning,
+          interrupted: () => {
+            if (control.current === c && decision.current) answer(false);
+          },
           execute: async (tool) => {
             try {
-              return await c.execute(tool);
+              const result = await c.execute(tool);
+              if (tool.name === "send_request" || tool.name === "send_message")
+                notify();
+              return result;
             } catch (e) {
               if (control.current === c)
                 append(
@@ -406,6 +493,16 @@ function Panel() {
               record?.caption(role, text);
               append(role, text);
             }
+          },
+          replacing: () => {
+            answer(false);
+            append(
+              "Thread",
+              "Reconnecting · starting a fresh voice session. Earlier work is still tracked.",
+            );
+          },
+          ended: () => {
+            if (control.current === c) end();
           },
           error: (reason) => {
             if (control.current === c) end(reason);
@@ -422,6 +519,7 @@ function Panel() {
   }
   return (
     <>
+      {on && GroupReader && <GroupReader sink={readGroup} />}
       {available
         .filter((r) => requested.includes(r.row))
         .map((r) => (
@@ -435,6 +533,7 @@ function Panel() {
               ROOT_MAIN
             }
             feeds={feeds}
+            watch={updates && watched.includes(r.row) ? notify : undefined}
           />
         ))}
       {on &&
@@ -457,11 +556,15 @@ function Panel() {
               <strong>Pi Voice</strong>
               <small>
                 {on
-                  ? phase === "connecting"
-                    ? "Connecting…"
-                    : muted
-                      ? "Muted"
-                      : "Live"
+                  ? activity === "reconnecting"
+                    ? "Reconnecting…"
+                    : phase === "connecting"
+                      ? "Connecting…"
+                      : muted
+                        ? "Muted"
+                        : activity === "user"
+                          ? "Listening"
+                          : activity.charAt(0).toUpperCase() + activity.slice(1)
                   : "OpenAI · WebRTC"}
               </small>
               <button
@@ -515,6 +618,14 @@ function Panel() {
             )}
             {error && <small role="alert">{error}</small>}
             <footer>
+              {!on && error && configured && api && (
+                <button
+                  type="button"
+                  onClick={() => begin(retryOrigin.current)}
+                >
+                  Start new call
+                </button>
+              )}
               {on ? (
                 <>
                   <button

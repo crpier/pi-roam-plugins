@@ -7,6 +7,7 @@ import {
 	constant,
 	BACKGROUND_CONTEXT as context,
 	defineFacet,
+	plugin,
 	type EpochMs,
 	RequestInbox,
 	type RequestInboxPage,
@@ -17,10 +18,11 @@ import {
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns, type StandIn } from "@earendil-works/pi-roam/v1/testing/page";
-import { command, componentOf, type Target, ViewHostProvider } from "@earendil-works/pi-roam/v1/web";
+import { command, componentOf, useRegistry, type Target, ViewHostProvider } from "@earendil-works/pi-roam/v1/web";
 import { type RailModel, RailRowView } from "@earendil-works/pi-roam/v1/web/coding";
 import { waitFor } from "@testing-library/dom";
 import { Filed, FiledAt, SettledSessions, SnoozedSessions, SnoozedUntil, WorkingSessions } from "../contract.ts";
+import { GroupReader, GroupReaders } from "../group-reader.ts";
 import { useMarksForMenus } from "../marks-held.ts";
 import { INDEFINITE } from "../presets.ts";
 import { SidebarSessionCommands } from "../sidebar-shortcuts.tsx";
@@ -126,7 +128,8 @@ async function threadsWith(serve: readonly StandIn[]): Promise<void> {
 			facets: [
 				{
 					name: "crpier.threads",
-					facet: defineFacet((_host, self) => {
+					facet: defineFacet((host, self) => {
+						host.serve(GroupReaders, { compose: () => GroupReader });
 						for (const shortcut of SidebarSessionCommands) command(self, shortcut);
 					}),
 				},
@@ -252,4 +255,26 @@ it("opens sessions by sidebar position and skips rows in folded groups", async (
 	await waitFor(() => assert.deepEqual(namesIn("working"), []));
 	await press(2);
 	assert.deepEqual(opened, targets(busy, inProject, asleep, asleep));
+});
+
+it("optional page consumers get current effective groups, not raw marks", async () => {
+	await threadsWith([asking(busy, SNOOZED_AT + 1)]);
+	const token = plugin("crpier.threads").registry<never, typeof GroupReader>("group-reader", { version: 1 });
+	const sink: Parameters<typeof GroupReader>[0]["sink"] = { current: undefined };
+	function Consumer() {
+		const Reader = useRegistry(token);
+		return Reader ? <Reader sink={sink} /> : null;
+	}
+	page.render(<Consumer />);
+	await waitFor(() => assert.ok(sink.current));
+	const read = sink.current!;
+	const row = { row: done, attention: "none", touchedAt: 500, marks: {
+		[Filed.name]: "settled", [FiledAt.name]: 1000,
+	} } as Parameters<typeof read>[0];
+	assert.equal(read(row, 2000), "settled");
+	assert.equal(read({ ...row, touchedAt: 1001 as EpochMs }, 2000), "inbox");
+	assert.equal(read({ ...row, row: busy }, 2000), "inbox");
+	const sleeping = { ...row, marks: { [Filed.name]: "snoozed", [SnoozedUntil.name]: 3000 } };
+	assert.equal(read(sleeping, 2999), "snoozed");
+	assert.equal(read(sleeping, 3000), "inbox");
 });

@@ -1,0 +1,7 @@
+{
+  "name": "raccoon.jellyfin",
+  "title": "Jellyfin",
+  "description": "Owner-only Jellyfin reads. Check effective sharing, not the Private flag.",
+  "requires": ["pi.harness"],
+  "version": "0.2.0"
+}

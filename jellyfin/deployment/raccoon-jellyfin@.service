@@ -1,0 +1,16 @@
+[Unit]
+Description=Read-only Jellyfin projection
+
+[Service]
+User=jellyfin-reader
+Group=jellyfin-data
+StandardInput=socket
+StandardOutput=socket
+ExecStart=/usr/bin/python3 -I -B /opt/jellyfin-observer/reader.py /var/lib/jellyfin-observer/media.sqlite
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RuntimeMaxSec=20
+LimitCORE=0

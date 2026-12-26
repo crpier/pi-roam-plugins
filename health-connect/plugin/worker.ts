@@ -7,6 +7,7 @@ import {
   str,
   int,
   oneOf,
+  opt,
   withTicks,
 } from "@earendil-works/pi-roam/v1";
 import {
@@ -30,17 +31,38 @@ function part(
 ) {
   const check = async (context: Context) =>
     allowed() && (await ownerOnly(workspace, context)) && allowed();
+  async function request(input: object, context: Context) {
+    const authorize = async () => {
+      if (!(await check(context))) throw forbidden(blocked);
+    };
+    await authorize();
+    const data = await query(input, authorize, context.abortSignal);
+    await authorize();
+    return answered({ data });
+  }
   return {
     prompt: [
       {
         key: "raccoon-health",
         render: async (_input: unknown, context: Context) =>
           (await check(context))
-            ? 'Only on a personal health request use tools.raccoon__health__tools__read({table:"nights",start:"through_today",days:31}) directly. For sparse measurements like weight use start:"latest" and report the date. Never sum source groups or add active to total calories. Use returned *_local times and type_name for display. Flag home_fallback. For sleep compare the last row with the prior 30 primary_asleep_min values, excluding nulls and reporting coverage. Check withdrawn_sessions, candidates, unclassified minutes and baseline_complete. receiver_contact_age_min measures attempts, not successful sync; flag 180+ minutes. Distinguish missing, withdrawn and other sleep; never infer no sleep. Use sleep for individual stages and daily for trends. For larger analysis only after successful authorized reads, use the optional local dataset helper if installed. Never bypass denial. Gaps are unknown; association is not causation.'
+            ? 'For explicit owner requests to reconstruct their activity during a time window, use raccoon__health__tools__timeline for sleep and workouts only, alongside any other enabled timeline tools for that request. Never infer inactivity from missing data. Only on a personal health request use tools.raccoon__health__tools__read({table:"nights",start:"through_today",days:31}) directly. For sparse measurements like weight use start:"latest" and report the date. Never sum source groups or add active to total calories. Use returned *_local times and type_name for display. Flag home_fallback. For sleep compare the last row with the prior 30 primary_asleep_min values, excluding nulls and reporting coverage. Check withdrawn_sessions, candidates, unclassified minutes and baseline_complete. receiver_contact_age_min measures attempts, not successful sync; flag 180+ minutes. Distinguish missing, withdrawn and other sleep; never infer no sleep. Use sleep for individual stages and daily for trends. For larger analysis only after successful authorized reads, use the optional local dataset helper if installed. Never bypass denial. Gaps are unknown; association is not causation.'
             : blocked,
       },
     ],
     tools: [
+      defineTool({
+        name: agentTool(Health.name, "timeline"),
+        description: `Health Connect workout and sleep session bounds, not sleep stages or proof of time asleep. Check baseline_complete and receiver_contact_age_min. Only for owner-requested activity. Pass start and end as ISO timestamps with Z or explicit UTC offsets, e.g. 2026-06-01T10:00:00+03:00. Start inclusive, end exclusive, max 31 elapsed days. Parse data as JSON. Rows have full start/end plus clipped overlap_start/overlap_end and overlap_ms. Pass next as offset until null. Keep concurrent events, never sum overlapping intervals as unique time. Distinguish reported facts from possible connections. No rows is not evidence of inactivity.`,
+        parameters: obj({
+          start: str({ max: 32 }),
+          end: str({ max: 32 }),
+          offset: opt(int({ min: 0, max: 10000000 })),
+        }),
+        structuredOutputSchema: obj({ data: str() }),
+        execute: (input, _api, context) =>
+          request({ ...input, table: "timeline" }, context),
+      }),
       defineTool({
         name: agentTool(Health.name, "read"),
         description:
@@ -77,18 +99,7 @@ function part(
           days: int(),
         }),
         structuredOutputSchema: obj({ data: str() }),
-        execute: async (input, _api, context) => {
-          if (!(await check(context))) throw forbidden(blocked);
-          const data = await query(
-            input,
-            async () => {
-              if (!(await check(context))) throw forbidden(blocked);
-            },
-            context.abortSignal,
-          );
-          if (!(await check(context))) throw forbidden(blocked);
-          return answered({ data });
-        },
+        execute: (input, _api, context) => request(input, context),
       }),
     ],
   };

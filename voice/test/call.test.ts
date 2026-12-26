@@ -25,7 +25,15 @@ for (const engine of ["live", "realtime"] as const) {
       },
       onmessage: (_e: { data: string }) => {},
     };
+    const peers: Peer[] = [];
+    const added: boolean[] = [];
     class Peer {
+      connectionState = "connected";
+      onconnectionstatechange = () => {};
+      constructor() {
+        peers.push(this);
+        channel.readyState = "open";
+      }
       localDescription = { sdp: "v=0 offer" };
       createDataChannel() {
         return channel;
@@ -33,7 +41,9 @@ for (const engine of ["live", "realtime"] as const) {
       close() {
         closed = true;
       }
-      addTrack() {}
+      addTrack(input: typeof track) {
+        added.push(input.enabled);
+      }
       createOffer() {}
       setLocalDescription() {}
       setRemoteDescription() {
@@ -66,6 +76,7 @@ for (const engine of ["live", "realtime"] as const) {
         return { sdp: "v=0 answer", error: "" };
       },
       {
+        tuning: { retry: true, sensitivity: "high", pause: "long" },
         origin: "home-id",
         ready() {
           connected = true;
@@ -83,7 +94,23 @@ for (const engine of ["live", "realtime"] as const) {
     assert.equal(track.enabled, false);
     call.mute(false);
     assert.equal(track.enabled, true);
+    if (engine === "realtime") {
+      const vad = JSON.parse(messages[0]).session.audio.input.turn_detection;
+      assert.equal(vad.threshold, 0.35);
+      assert.equal(vad.silence_duration_ms, 900);
+    }
+    call.mute(true);
+    peers[0].connectionState = "failed";
+    peers[0].onconnectionstatechange();
+    await tick();
+    assert.deepEqual(added, [true, false]);
+    assert.match(messages.join(" "), /Connection resumed/);
+    peers[0].onconnectionstatechange();
+    peers[1].connectionState = "disconnected";
+    peers[1].onconnectionstatechange();
     call.close();
+    peers[1].onconnectionstatechange();
+    assert.equal(peers.length, 2);
     call.close();
     assert.ok(closed && track.stopped);
     assert.equal(channel.readyState, "closed");

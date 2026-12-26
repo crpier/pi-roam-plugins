@@ -27,6 +27,7 @@ Run as the Pi owner, with the appropriate Pi selector if needed. Keep that folde
 | [gmail](gmail/) | Search, read, file and draft. No sending or deleting. | Google Desktop OAuth and hosted Gmail MCP |
 | [calendar](calendar/) | Agenda, availability and optional personal event changes | Google Desktop OAuth and hosted Calendar MCP |
 | [transcripts](transcripts/) | Public video transcripts, timestamps and per-video search | Supadata API key; AI fallback can cost credits |
+| [notifications](notifications/) | Keyboard clack on session answers, volume and focus controls | Open Roam tab with audio enabled |
 | [voice](voice/) | Voice calls, thread delegation and optional caption history | OpenAI API key, microphone and HTTPS or localhost |
 | [web-tools](web-tools/) | Public search and page extraction through hosted providers | URLs and queries leave your Pi; never use private links |
 | [browser/plugin](browser/) | Scoped signed-in browsing and selected cart actions | [Isolated Linux browser worker](browser/README.md), human sign-in |
@@ -38,17 +39,22 @@ Run as the Pi owner, with the appropriate Pi selector if needed. Keep that folde
 | Install folder | What it adds |
 | --- | --- |
 | [threads](threads/) | Inbox, working, snoozed and settled sessions; sidebar replacement |
-| [session-naming](session-naming/) | Automatic and manual conversation titles using the selected model |
 | [scheduler](scheduler/) | One-off and repeating prompts across sessions |
 | [goal](goal/) | A goal with completion checks and automatic follow-ups |
 | [inline-widgets](inline-widgets/) | Responsive HTML visuals inside the transcript |
-| [cache-miss](cache-miss/) | Warnings when prompt cache reuse drops |
 | [compaction](compaction/) | Experimental cache-aware context compaction for supported providers |
-| [turn-stats](turn-stats/) | Duration, usage, rate and estimated cost after a turn |
-| [turn-bell](turn-bell/) | Completion sounds and browser notifications |
+| [turn-stats](turn-stats/) | Duration, usage, rate, estimated cost and prompt cache warnings |
 | [macchiato](macchiato/) | Catppuccin Macchiato colors in dark mode |
 
-The standalone Scheduler is distinct from Raccoon's conversation-bound Automations. Avoid scheduling the same work in both. Goals, schedules, model-based naming, voice, transcription and compaction can incur extra usage. Check each plugin's README for behavior and limits.
+The standalone Scheduler is distinct from Raccoon's conversation-bound Automations. Avoid scheduling the same work in both. Goals, schedules, voice, transcription and compaction can incur extra usage. Check each plugin's README for behavior and limits.
+
+## Plugin quality check
+
+Run **`node scripts/quality.mjs`** from the repository root. It discovers every `plugin.json` (including nested plugins), runs `pi-roam plugin check`, TypeScript `--noEmit` and each plugin’s `test` and `test:*` scripts, and checks for duplicate IDs, unknown or missing dependencies, competing component replacements, shortcut collisions and broken local README links. It reports all failures and exits nonzero; CLI warnings are advisory. It never installs or applies plugins. Only run tests from a trusted checkout.
+
+Use Node 26.15.1+, npm, `pi-roam` on PATH, TypeScript 6 and the matching Pi Roam 1.10.0 SDK at the repository root. Install Web Tools dependencies as above. Run `npm install --prefix scripts --ignore-scripts --no-audit --no-fund` once for isolated browser-test dependencies. The check loads them only for page tests, even when the SDK is symlinked to a packaged release. Never install into a running Pi’s `node_modules`. Keep plugin IDs stable and use matching `major.minor.patch` versions in `plugin.json` and `package.json`; bump the minor for new features, patch for fixes, and major for breaking changes.
+
+Static checks cover ordinary TS/TSX imports, known live SDK services (`services` in the script), literal `componentOf` replacements and command `keys` arrays including Threads’ numbered shortcuts. They do not prove dynamic bindings, user keymaps or runtime compatibility. Add new service consumers to the map; type-only imports and passive registry contributions do not by themselves require another plugin. README checks cover local inline Markdown links, not remote URLs or anchors. Non-plugin companion services and Android have their own test procedures.
 
 ## Trust and data
 

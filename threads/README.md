@@ -7,3 +7,7 @@ The sidebar shows pinned sessions, an unlabelled inbox, Working, Snoozed and Set
 Press `Ctrl+1` through `Ctrl+9` to open the corresponding session row from top to bottom. Folded groups and non-session rows don’t count. The shortcuts also work with the sidebar collapsed, and can be changed in Pi Roam’s keybindings. A regular browser tab may reserve these keys for tab switching.
 
 This fork is not the upstream npm package. Install from this directory. Disable other sidebar replacements first. Upstream license and attribution are preserved in `LICENSE`.
+
+## Optional page integration
+
+`crpier.threads.group-reader` v1 supplies a read-only React component (see `group-reader.ts`). Consumers such as Voice mount it with a stable `sink` ref. While the actionable request inbox is current, `sink.current(row, Date.now())` classifies the viewer's session selection row with the sidebar's `groupOf`. An absent reader means unknown, not Inbox. Reading does not settle, wake or pin a session.

@@ -1,0 +1,13 @@
+[Unit]
+Description=Private read-only Jellyfin projections
+
+[Socket]
+ListenStream=/run/raccoon-jellyfin.sock
+SocketUser=pi-roam
+SocketMode=0600
+Accept=yes
+MaxConnections=4
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

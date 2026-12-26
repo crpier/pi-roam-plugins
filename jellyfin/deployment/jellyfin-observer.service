@@ -1,0 +1,25 @@
+[Unit]
+Description=Private Jellyfin observer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=jellyfin-observer
+Group=jellyfin-data
+EnvironmentFile=/etc/jellyfin-observer/server
+LoadCredential=api-key:/etc/jellyfin-observer/api-key
+StateDirectory=jellyfin-observer
+StateDirectoryMode=0750
+UMask=0077
+ExecStart=/opt/jellyfin-observer/.venv/bin/python -E -s -B /opt/jellyfin-observer/collector.py
+Restart=always
+RestartSec=30
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

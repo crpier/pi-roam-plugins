@@ -254,3 +254,63 @@
   white-space: pre-wrap;
   margin: 5px 0;
 }
+.testInput {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.testInput meter {
+  width: min(17vw, 90px);
+}
+.strip[data-activity="connecting"],
+.strip[data-activity="reconnecting"] {
+  color: #d39a43;
+}
+.strip[data-activity="failed"] {
+  color: #e95356;
+}
+.strip[data-muted="true"] i[data-side="idle"] {
+  opacity: 0.23;
+}
+.strip[data-activity="speaking"] i[data-side="idle"] {
+  color: #a477ed;
+}
+.strip[data-activity="user"][data-muted="false"] i[data-side="idle"] {
+  color: #15b998;
+}
+.strip[data-activity="working"] i[data-side="idle"] {
+  color: #659ccf;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .strip:is(
+      [data-activity="connecting"],
+      [data-activity="reconnecting"],
+      [data-activity="working"]
+    )[data-signal="off"]
+    i {
+    animation-name: sweep;
+    animation-duration: 1.35s;
+    animation-iteration-count: infinite;
+  }
+  .strip[data-activity="thinking"][data-signal="off"] i {
+    animation: breathe 1.65s ease-in-out infinite;
+    animation-delay: 0s !important;
+  }
+}
+@keyframes sweep {
+  0%,
+  55%,
+  100% {
+    transform: scaleY(0.12);
+  }
+  78% {
+    transform: scaleY(0.57);
+    opacity: 1;
+  }
+}
+@keyframes breathe {
+  50% {
+    transform: scaleY(0.32);
+    opacity: 0.85;
+  }
+}

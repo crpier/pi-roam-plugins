@@ -1,8 +1,8 @@
 {
   "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
   "name": "crpier.turnstats",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "title": "Turn stats",
-  "description": "Show elapsed time, generated tokens, model speed, and estimated cost at the end of each agent turn.",
+  "description": "Show turn duration, tokens, speed, estimated cost and significant prompt-cache misses.",
   "requires": ["pi.harness", "pi.transcript"]
 }

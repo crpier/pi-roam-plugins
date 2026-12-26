@@ -3,13 +3,15 @@ import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { Components, command, componentOf, pageHold } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailActions, RailFootView, RailView } from "@earendil-works/pi-roam/v1/web/coding";
 import { ACTIONS } from "./actions.ts";
+import { GroupReader, GroupReaders } from "./group-reader.ts";
 import { Foot } from "./foot.tsx";
 import { messages } from "./messages.ts";
 import { ThreadsRail } from "./rail.tsx";
 import { SettleHold, SettleSession } from "./settle-command.tsx";
 import { SidebarSessionCommands } from "./sidebar-shortcuts.tsx";
 
-export default defineFacet((_host, self) => {
+export default defineFacet((host, self) => {
+	host.serve(GroupReaders, { compose: () => GroupReader });
 	command(self, SettleSession);
 	for (const shortcut of SidebarSessionCommands) command(self, shortcut);
 	pageHold(self, SettleHold);

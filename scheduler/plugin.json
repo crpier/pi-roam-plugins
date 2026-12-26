@@ -4,5 +4,5 @@
 	"version": "0.1.0",
 	"title": "Scheduler",
 	"description": "Schedule one-off and recurring prompts in existing or new sessions.",
-	"requires": ["pi.harness", "pi.sessions", "pi.transcript"]
+	"requires": ["pi.harness", "pi.sessions"]
 }

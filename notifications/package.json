@@ -1,0 +1,21 @@
+{
+  "name": "@crpier/pi-roam-notifications",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-roam": "1.10.0",
+    "@types/node": "^26",
+    "typescript": "^6"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-roam": "^1.10.0"
+  },
+  "exports": {
+    "./contract": "./contract.ts"
+  }
+}

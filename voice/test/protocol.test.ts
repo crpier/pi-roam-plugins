@@ -46,8 +46,15 @@ for (const engine of ["live", "realtime"] as const) {
     assert.equal(session.model, live ? "gpt-live-1.1" : "gpt-realtime-2.1");
     assert.equal(
       (live ? session.delegation.responses : session).tools.length,
-      6,
+      15,
     );
+    const tools = (live ? session.delegation.responses : session).tools;
+    const groups = ["pinned", "inbox", "working", "snoozed", "settled"];
+    for (const name of ["search_threads", "get_session_status", "get_active_agents"]) {
+      const tool = tools.find((t: { name: string }) => t.name === name);
+      for (const group of groups) assert.ok(tool.description.includes(group));
+      if (name === "search_threads") assert.deepEqual(tool.parameters.properties.group.enum, groups);
+    }
     assert.ok(!JSON.stringify(session).includes("test-key"));
   });
   test(`${engine}: handles tool rounds once, even with repeated completion events`, async () => {

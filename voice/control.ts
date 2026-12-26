@@ -1,9 +1,13 @@
+import { batch, type Reply } from "./announcements.ts";
+import { groups } from "./groups.ts";
+import { readTools } from "./context.ts";
 import type { Trace } from "./diagnostics.ts";
 import { Dispatcher, type Thread, type Feed } from "./dispatcher.ts";
 import type { ToolCall } from "./protocol.ts";
 export type Channel = Feed & { stop(): Promise<void> };
 export type Host = {
   threads(): Thread[];
+  groupsReady?(): boolean;
   current(): string | undefined;
   channel(id: string): Promise<Channel>;
   open(id: string): void;
@@ -22,12 +26,12 @@ export class Control {
   private checking = false;
   private origin?: string;
   constructor(host: Host, origin?: string) {
-    this.origin = origin;
+    this.origin = origin ?? host.current();
     this.host = host;
     this.dispatcher = new Dispatcher(
       () => (this.closed ? [] : host.threads()),
       (id) => ({
-        history: async () => (await this.channel(id)).history(),
+        history: async (options) => (await this.channel(id)).history(options),
         submit: async (...a) => {
           const channel = await this.channel(id);
           host.task?.(id, a[2]);
@@ -56,18 +60,40 @@ export class Control {
     const a = JSON.parse(call.arguments || "{}");
     const h = this.host,
       d = this.dispatcher;
-    if (call.name === "search_threads")
-      return d
-        .search(typeof a.query === "string" ? a.query : "")
+    const describe = (t: Thread) => ({
+      ...t,
+      status: t.status ?? "unknown",
+      group: t.group ?? null,
+      viewed: t.id === h.current(),
+      defaultThread: t.id === this.origin,
+      referenced: t.id === d.context.resolve("it", this.origin, h.current()),
+    });
+    if (call.name === "get_active_agents")
+      return h
+        .threads()
+        .filter((t) => t.status === "busy")
+        .map(describe);
+    if (call.name === "search_threads") {
+      const query = typeof a.query === "string" ? a.query.trim() : "";
+      const group = typeof a.group === "string" ? a.group.trim().toLowerCase() : a.group;
+      if (group !== undefined) {
+        if (query) d.context.remember(undefined);
+        if (!groups.includes(group)) return { error: `Use one of: ${groups.join(", ")}.` };
+        if (h.groupsReady?.() === false)
+          return { error: "Threads groups unavailable or still loading. Retry after loading; check that Threads is enabled." };
+      }
+      const offset = a.offset ?? 0;
+      if (!Number.isSafeInteger(offset) || offset < 0) return { error: "Invalid search offset." };
+      const found = d
+        .search(query)
+        .filter((t) => group === undefined || t.group === group)
         .sort(
           (a, b) => Number(b.id === this.origin) - Number(a.id === this.origin),
-        )
-        .slice(0, 30)
-        .map((t) => ({
-          ...t,
-          viewed: t.id === h.current(),
-          defaultThread: t.id === (this.origin ?? h.current()),
-        }));
+        );
+      if (query)
+        d.context.remember(found.length === 1 ? found[0].id : undefined);
+      return found.slice(offset, offset + 30).map(describe);
+    }
     if (call.name === "create_thread") {
       if (
         typeof a.title !== "string" ||
@@ -78,14 +104,18 @@ export class Control {
       )
         return { cancelled: true };
       const id = await h.create(a.title);
+      if (!this.closed) d.context.remember(id);
       return { created: id, title: a.title };
     }
-    if (call.name === "read_thread") {
-      const id = typeof a.id === "string" ? a.id.trim() : a.id;
-      const target =
-        !id || id === "current" || id === "default"
-          ? (this.origin ?? h.current())
-          : id;
+    const resume =
+      call.name === "continue_reading" || call.name === "repeat_reading";
+    const id = a.id;
+    const target = resume
+      ? d.context.continuation()
+      : d.context.resolve(id, this.origin, h.current());
+    if (resume && !target)
+      return { error: "Nothing to continue or repeat. Ask what to read." };
+    if (readTools.includes(call.name)) {
       h.trace?.("thread.lookup", {
         reason:
           !id || id === "default" || id === "current" ? "default" : "explicit",
@@ -102,8 +132,9 @@ export class Control {
       }
       const thread = this.target(target);
       try {
-        const result = await d.read(thread.id);
+        const result = await d.read(thread.id, call.name, a.verbatim === true);
         this.target(thread.id);
+        d.context.remember(thread.id);
         h.log(`Read · ${thread.title} · ${result.messages.length} messages`);
         h.trace?.("read.result", {
           count: result.messages.length,
@@ -139,19 +170,29 @@ export class Control {
         return { error: reason };
       }
     }
-    const t = this.target(a.id ?? this.origin ?? h.current());
+    if (!target)
+      return { error: "Unresolved session reference. Ask which thread." };
+    const t = this.target(target);
     switch (call.name) {
+      case "get_session_status":
+        d.context.remember(t.id);
+        return describe(t);
       case "open_thread":
+        d.context.remember(t.id);
         h.open(t.id);
         return { requested: t.title };
       case "interrupt_thread": {
         if (!(await h.confirm("Stop work in " + t.title + "?")))
           return { cancelled: true };
         await (await this.channel(t.id)).stop();
+        d.context.remember(t.id);
         h.log("Stop requested · " + t.title);
         return { requested: t.title };
       }
+      case "send_request":
       case "send_message": {
+        if (call.name === "send_request" && a.delivery === undefined)
+          a.delivery = "steer";
         if (
           typeof a.text !== "string" ||
           a.text.length > 6000 ||
@@ -166,6 +207,7 @@ export class Control {
           return { cancelled: true };
         this.target(t.id);
         await d.send(t.id, a.text, a.delivery, call.call_id);
+        d.context.remember(t.id);
         this.watches.add(t.id);
         h.log(`Sent · ${t.title}`);
         return { sent: t.title, delivery: a.delivery };
@@ -174,30 +216,36 @@ export class Control {
         throw Error("Unknown tool");
     }
   }
-  async check(announce: (title: string, text: string) => boolean) {
-    if (this.closed || this.checking) return;
+  async check(
+    announce: (title: string, text: string) => boolean,
+  ): Promise<boolean> {
+    if (this.closed || this.checking) return false;
     this.checking = true;
     try {
+      const updates: Reply[] = [];
       await Promise.all(
         [...this.watches].map(async (id) => {
           try {
-            const updates = await this.dispatcher.replies(id);
-            for (const r of updates) {
-              if (this.closed) return;
-              if (announce(r.thread.title, r.text)) {
-                this.dispatcher.markHeard(id, r.messageId);
-                this.host.trace?.("reply.announced");
-                this.host.log("Update · " + r.thread.title);
-              }
-            }
+            updates.push(...(await this.dispatcher.replies(id)));
             if (!this.dispatcher.pending(id)) this.watches.delete(id);
           } catch {
-            this.host.trace?.(
-              "reply.check.failed",
-            ); /* Retry transient feed failures at the next check. */
+            this.host.trace?.("reply.check.failed");
           }
         }),
       );
+      if (this.closed || !updates.length) return false;
+      const valid = updates.filter((r) =>
+        this.host.threads().some((t) => t.id === r.thread.id),
+      );
+      if (!valid.length) return false;
+      const { items, title, text } = batch(valid);
+      if (!announce(title, text)) return true;
+      for (const r of items) {
+        this.dispatcher.markHeard(r.thread.id, r.messageId);
+        this.host.trace?.("reply.announced");
+        this.host.log("Update · " + r.thread.title);
+      }
+      return valid.length > items.length;
     } finally {
       this.checking = false;
     }
