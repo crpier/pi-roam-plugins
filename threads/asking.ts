@@ -1,7 +1,7 @@
-// The session whose snooze time is being asked. A row's menu item runs outside React and can't open a sheet itself, so
-// it says so here and the rail, always mounted, shows the sheet.
+// The session whose snooze time is being asked. A row's menu item runs outside React and can't open a popup itself.
+// Desktop rows register their clock menu; the rail holds the phone and custom-time sheet.
 import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 export type Asking = {
 	readonly session: WorkspaceId;
@@ -10,6 +10,18 @@ export type Asking = {
 	/** Straight to a time of the person's own. */
 	readonly custom?: boolean;
 };
+
+const menus = new Map<WorkspaceId, () => void>();
+
+export function useRowSnooze(session: WorkspaceId, open: (show: boolean) => void) {
+	useEffect(() => {
+		const show = () => open(true);
+		menus.set(session, show);
+		return () => {
+			if (menus.get(session) === show) menus.delete(session);
+		};
+	}, [session, open]);
+}
 
 let asking: Asking | undefined;
 const readers = new Set<() => void>();
@@ -28,11 +40,15 @@ const PATIENCE = 1500;
  * a sheet: one opened over it would close with it. The drawer behind it is a dialog too, so one fewer is what counts.
  */
 export function askAfterMenu(next: Asking): void {
+	const desktop = !next.custom && document.querySelector("[data-coding-menu], [data-coding-context-menu]") !== null;
 	const shown = document.querySelectorAll(MENUS).length;
 	const since = performance.now();
 	const look = () => {
-		if (document.querySelectorAll(MENUS).length < shown || performance.now() - since > PATIENCE) ask(next);
-		else setTimeout(look, 16);
+		if (document.querySelectorAll(MENUS).length < shown || performance.now() - since > PATIENCE) {
+			const open = desktop ? menus.get(next.session) : undefined;
+			if (open) open();
+			else ask(next);
+		} else setTimeout(look, 16);
 	};
 	setTimeout(look, 0);
 }

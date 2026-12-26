@@ -21,6 +21,7 @@ import { type PageStandIns, pageStandIns, type StandIn } from "@earendil-works/p
 import { command, componentOf, useRegistry, type Target, ViewHostProvider } from "@earendil-works/pi-roam/v1/web";
 import { type RailModel, RailRowView } from "@earendil-works/pi-roam/v1/web/coding";
 import { waitFor } from "@testing-library/dom";
+import { askAfterMenu, useRowSnooze } from "../asking.ts";
 import { Filed, FiledAt, SettledSessions, SnoozedSessions, SnoozedUntil, WorkingSessions } from "../contract.ts";
 import { GroupReader, GroupReaders } from "../group-reader.ts";
 import { useMarksForMenus } from "../marks-held.ts";
@@ -277,4 +278,21 @@ it("optional page consumers get current effective groups, not raw marks", async 
 	const sleeping = { ...row, marks: { [Filed.name]: "snoozed", [SnoozedUntil.name]: 3000 } };
 	assert.equal(read(sleeping, 2999), "snoozed");
 	assert.equal(read(sleeping, 3000), "inbox");
+});
+
+it("hands desktop Snooze to the selected row only after the actions menu closes", async () => {
+	await threadsWith([]);
+	const shown: WorkspaceId[] = [];
+	function ClockMenus() {
+		useRowSnooze(busy, () => shown.push(busy));
+		useRowSnooze(asleep, () => shown.push(asleep));
+		return <div data-coding-menu="" role="menu" />;
+	}
+	page.render(<ClockMenus />);
+	const menu = await page.screen.findByRole("menu");
+	askAfterMenu({ session: busy, name: "Busy", failed: false });
+	await new Promise((resolve) => setTimeout(resolve, 25));
+	assert.deepEqual(shown, []);
+	menu.remove();
+	await waitFor(() => assert.deepEqual(shown, [busy]));
 });

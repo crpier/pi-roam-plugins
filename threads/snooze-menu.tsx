@@ -5,7 +5,10 @@
 
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { IconButton, Menu as PlainMenu } from "@earendil-works/elanor-react";
+import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ChevronRightIcon, Menu, useMessages, usePopup } from "@earendil-works/pi-roam/v1/web";
+import type { RefObject } from "react";
+import { useRowSnooze } from "./asking.ts";
 import { ClockIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import type { Time } from "./presets.ts";
@@ -15,12 +18,17 @@ import styles from "./snooze-menu.module.css";
 type Choose = { readonly choose: (time: Time) => void };
 
 export function SnoozeMenu({
+	anchor,
+	session,
 	name,
 	busy,
 	className,
 	choose,
 	custom,
 }: Choose & {
+	/** Rows with Wake or Unsettle instead of a clock anchor the menu there. */
+	readonly anchor: RefObject<HTMLButtonElement | null> | undefined;
+	readonly session: WorkspaceId;
 	readonly name: string;
 	readonly busy: boolean;
 	readonly className: string | undefined;
@@ -29,24 +37,27 @@ export function SnoozeMenu({
 }) {
 	const { t } = useMessages(messages);
 	const popup = usePopup();
+	useRowSnooze(session, popup.onOpenChange);
 	return (
 		<Menu.Root popup={popup}>
-			<Menu.Trigger
-				render={
-					<IconButton
-						aria-label={t("snoozeNow", name)}
-						className={className}
-						density="compact"
-						disabled={busy}
-						hierarchy="tertiary"
-					/>
-				}
-			>
-				<ClockIcon />
-			</Menu.Trigger>
+			{anchor ? null : (
+				<Menu.Trigger
+					render={
+						<IconButton
+							aria-label={t("snoozeNow", name)}
+							className={className}
+							density="compact"
+							disabled={busy}
+							hierarchy="tertiary"
+						/>
+					}
+				>
+					<ClockIcon />
+				</Menu.Trigger>
+			)}
 			<Menu.Portal>
-				<Menu.Positioner align="end" sideOffset={4}>
-					<Menu.Popup className={styles.popup} data-threads-presets="">
+				<Menu.Positioner align="end" anchor={anchor} sideOffset={4}>
+					<Menu.Popup aria-label={t("snoozeNow", name)} className={styles.popup} data-threads-presets="" finalFocus={anchor}>
 						<TopChoices choose={choose} custom={custom} />
 					</Menu.Popup>
 				</Menu.Positioner>

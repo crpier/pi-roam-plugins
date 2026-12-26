@@ -3,7 +3,7 @@ import { type Context, type SelectionRow, sessionOf, type WorkspaceId } from "@e
 import { CheckIcon, ErrorLine, InboxIcon, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type RailModel, RailRowView } from "@earendil-works/pi-roam/v1/web/coding";
 import { TimeAgo, useConversationLocation } from "@earendil-works/pi-roam/v1/web/sessions";
-import { createContext, memo, type ReactNode, useContext, useMemo } from "react";
+import { createContext, memo, type ReactNode, useContext, useMemo, useRef } from "react";
 import { askAfterMenu } from "./asking.ts";
 import { giveBack, settle, snooze } from "./filing.ts";
 import { filingOf, type Group } from "./grouping.ts";
@@ -98,29 +98,32 @@ function Quick({ row, group, busy, run }: QuickProps) {
 	const { t } = useMessages(messages);
 	const session = row.row;
 	const failed = row.attention === "failed";
-	if (group === "snoozed" || group === "settled")
-		return (
-			<IconButton
-				className={styles.button}
-				density="compact"
-				disabled={busy}
-				hierarchy="tertiary"
-				aria-label={t(group === "snoozed" ? "wake" : "unsettle")}
-				onClick={() => run((ctx) => giveBack(heldMarks(), session, Date.now(), ctx))}
-			>
-				<InboxIcon />
-			</IconButton>
-		);
+	const back = group === "snoozed" || group === "settled";
+	const anchor = useRef<HTMLButtonElement>(null);
 	return (
 		<>
 			<SnoozeMenu
+				anchor={back ? anchor : undefined}
+				session={session}
 				busy={busy}
 				choose={(time) => run((ctx) => snooze(heldMarks(), session, failed, endOf(time, Date.now()), ctx))}
 				className={styles.button}
 				custom={() => askAfterMenu({ session, name: row.name, failed, custom: true })}
 				name={row.name}
 			/>
-			{row.attention === "working" ? null : (
+			{back ? (
+				<IconButton
+					ref={anchor}
+					className={styles.button}
+					density="compact"
+					disabled={busy}
+					hierarchy="tertiary"
+					aria-label={t(group === "snoozed" ? "wake" : "unsettle")}
+					onClick={() => run((ctx) => giveBack(heldMarks(), session, Date.now(), ctx))}
+				>
+					<InboxIcon />
+				</IconButton>
+			) : row.attention === "working" ? null : (
 				<IconButton
 					aria-label={t("settleNow", row.name)}
 					className={styles.button}
