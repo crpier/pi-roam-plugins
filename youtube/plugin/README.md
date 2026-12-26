@@ -1,0 +1,3 @@
+# YouTube activity
+
+Install the [collector and reader](../README.md) first. On explicit request in an owner-only session, `raccoon__youtube__tools__read` supports status, history (optional `q`), channels and exports. `raccoon__youtube__tools__timeline` accepts the same offset-qualified ISO intervals as Health Connect and Jellyfin. These are point events, not playback spans. No external API or transcript calls from queries. Tool results can enter the selected model and saved conversations. Disabling analysis does not stop collection or restrict trusted Pi shell code. Sharing later can expose previous answers.

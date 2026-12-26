@@ -1,0 +1,21 @@
+[Unit]
+Description=Advance private YouTube activity sync
+ConditionPathExists=/etc/raccoon-youtube/oauth
+After=network-online.target
+[Service]
+Type=oneshot
+User=youtube-sync
+Group=youtube-data
+LoadCredential=oauth:/etc/raccoon-youtube/oauth
+StateDirectory=raccoon-youtube
+StateDirectoryMode=0750
+UMask=0077
+ExecStart=/usr/bin/python3 -E -s -B /opt/raccoon-youtube/collector.py
+TimeoutStartSec=10min
+MemoryMax=512M
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes

@@ -1,0 +1,7 @@
+{
+  "name": "raccoon.youtube",
+  "title": "YouTube",
+  "description": "Owner-only YouTube reads. Check effective sharing, not the Private flag.",
+  "requires": ["pi.harness"],
+  "version": "0.1.0"
+}
