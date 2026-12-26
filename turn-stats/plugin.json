@@ -1,7 +1,7 @@
 {
   "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
   "name": "crpier.turnstats",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "title": "Turn stats",
   "description": "Show turn duration, tokens, speed, estimated cost and significant prompt-cache misses.",
   "requires": ["pi.harness", "pi.transcript"]
