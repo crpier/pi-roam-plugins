@@ -7,7 +7,7 @@ import { gmail, Gmail, switches } from "./contract.ts";
 const words = gmail.messages({
   en: {
     title: "Gmail",
-    note: "Owner-only sessions. Search Gmail live, archive, label and draft on request. Results can reach the selected model and persist in history.",
+    note: "Owner-only sessions. Search, archive, label and draft emails on request. Results may reach the model and stay in history.",
     hidden: "No Gmail here or below.",
     read: "Use Gmail",
   },

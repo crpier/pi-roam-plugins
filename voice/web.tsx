@@ -498,7 +498,7 @@ function Panel() {
             answer(false);
             append(
               "Thread",
-              "Reconnecting · starting a fresh voice session. Earlier work is still tracked.",
+              "Reconnecting · New session. Earlier work is still tracked.",
             );
           },
           ended: () => {

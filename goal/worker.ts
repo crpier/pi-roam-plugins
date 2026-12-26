@@ -54,7 +54,7 @@ export const GoalDoc = defineDoc<{ goal: StoredGoal | null }>({
 				goal: {
 					...saved,
 					status: "stopped",
-					note: "This saved goal is no longer running. Use /goal clear before starting a new goal.",
+					note: "Goal inactive. Run /goal clear before starting another.",
 				},
 			};
 		}
@@ -207,7 +207,7 @@ function goalExtension(openHarness: () => OpenHarness | undefined, main: () => C
 						if (prior && prior.status !== "complete") {
 							throw invalid(
 								"args",
-								"There is already an unfinished goal. Use /goal clear before starting another.",
+								"Unfinished goal. Run /goal clear before starting another.",
 							);
 						}
 						state.goal = { ...view, conversation: api.conversationId, submission: person, step: 0 };
@@ -321,7 +321,7 @@ function goalExtension(openHarness: () => OpenHarness | undefined, main: () => C
 						)
 							return;
 						state.goal.status = "stopped";
-						state.goal.note = "The goal run was interrupted. Use /goal clear before starting a new goal.";
+						state.goal.note = "Goal interrupted. Run /goal clear before starting another.";
 					}, ctx);
 				},
 			}),

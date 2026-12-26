@@ -236,7 +236,7 @@ function transport(
         reason: e instanceof Error ? e.name : "unknown",
       });
       return fail(
-        "Microphone unavailable. Use HTTPS or localhost and allow microphone access.",
+        "Mic unavailable. Allow mic access over HTTPS or localhost.",
       );
     }
     if (closed) {

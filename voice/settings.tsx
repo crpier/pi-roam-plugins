@@ -144,7 +144,7 @@ function OwnerSettings() {
       if (key.current) key.current.value = "";
     } else
       setError(
-        "Could not update your key. Check the key format and Pi’s vault, then retry.",
+        "Key update failed. Check the key format and Pi’s vault.",
       );
   }
   return (
@@ -380,7 +380,7 @@ function AudioSettings() {
       if (controller.signal.aborted) return;
       stop();
       warn(
-        "Cannot test this microphone. Check browser permissions or choose another input.",
+        "Mic test failed. Check permissions or switch inputs.",
       );
     });
   }

@@ -186,7 +186,7 @@ it("does not let set_goal replace a blocked goal from a later person message", a
 	h.respond([setGoal("Replace with a second goal."), text("Kept the original goal.")]);
 	await h.ask("Set a different goal.", context);
 	await idle();
-	assert.match(h.results().at(-1)!.text, /already an unfinished goal/);
+	assert.match(h.results().at(-1)!.text, /Unfinished goal.*\/goal clear/);
 	assert.deepEqual(await state(), blocked);
 	h.respond([clearGoal(), text("Goal cleared.")]);
 	await h.ask("/goal stop", context);
@@ -238,7 +238,7 @@ it("stops a saved active v1 goal instead of expanding its previously authorized 
 	await h.restart(context);
 	const saved = await state();
 	assert.equal(saved?.status, "stopped");
-	assert.match(saved?.note ?? "", /no longer running/);
+	assert.match(saved?.note ?? "", /Goal inactive.*\/goal clear/);
 	assert.equal(saved?.checks, "Verify it has three items.");
 	assert.equal(await inputs(), 0);
 });

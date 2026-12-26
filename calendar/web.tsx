@@ -7,7 +7,7 @@ import { calendar, Calendar, switches } from "./contract.ts";
 const words = calendar.messages({
   en: {
     title: "Google Calendar",
-    note: "Owner-only sessions. Read Calendar and manage personal events on request. Results can reach the selected model and persist in history.",
+    note: "Owner-only sessions. View calendars and manage personal events on request. Results may reach the model and stay in history.",
     hidden: "No Google Calendar here or below.",
     read: "Use Calendar",
   },
