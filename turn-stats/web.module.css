@@ -55,3 +55,10 @@
 }
 .stats dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
 .summary svg { inline-size: 1em; block-size: 1em; vertical-align: -0.15em; }
+.breakdown { max-inline-size: 55em; margin: 0.8em 0 0 1.3em; }
+.scroll { overflow-x: auto; margin-block: 0.5em; }
+.breakdown table { border-collapse: collapse; font: inherit; font-variant-numeric: tabular-nums; }
+.breakdown :is(th, td) { text-align: end; padding: 0.25em 0.6em; white-space: nowrap; }
+.breakdown :is(caption, th:first-child) { text-align: start; padding-inline-start: 0; }
+.breakdown caption { padding-block-end: 0.3em; }
+.breakdown tbody th { font-weight: normal; }

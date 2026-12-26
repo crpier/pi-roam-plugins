@@ -2,8 +2,8 @@ import { AssistantEntry, CompactionEntry, contribute, defineFacet, ResetEntry, T
 import { defineDoc, defineExtension, GenerationTask, hook, type EntryId, type TaskId } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessPlugins, SessionHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { canWarn, detect, sample, type Baseline, type Episode } from "./detection.ts";
-import { CacheWarning, TurnStatsEntry, turnstats } from "./plugin.ts";
-import { sessionTotal, summarize, type Response } from "./stats.ts";
+import { CacheWarning, type Notice, TurnStatsEntry, turnstats } from "./plugin.ts";
+import { matchMisses, sessionTotal, summarize, type Response } from "./stats.ts";
 
 const Notices = defineDoc<Episode>({
 	kind: turnstats.id("cache-notices"), version: 1, scope: "conversation", history: "latest", fork: "initial",
@@ -62,9 +62,10 @@ export default defineFacet((host) => {
 						const now = api.now();
 						const warn = canWarn(state, current.key, miss, now);
 						state.key = current.key;
-						if (!warn) return;
-						state.lastNotice = now;
-						await tx.appendEntry(CacheWarning, api.conversationId, { data: miss });
+						if (warn) state.lastNotice = now;
+						await tx.appendEntry(CacheWarning, api.conversationId, {
+							data: { ...miss, quiet: !warn, read: message.usage.cacheRead, at: current.at },
+						});
 					}, ctx);
 				},
 				onRunEnd: async (run, api, ctx) => {
@@ -72,9 +73,9 @@ export default defineFacet((host) => {
 					if (!open || open.closing || run.first === undefined || run.last === undefined) return;
 					const task = await open.durable.getTask(run.taskId, ctx);
 					const endedAt = task?.endedAt ?? api.now();
-					const responses: { id: EntryId; taskId: TaskId | undefined; message: Response }[] = [];
+					const responses: { id: EntryId; taskId: TaskId | undefined; message: Response & { timestamp: number } }[] = [];
 					const tools: { id: EntryId; ms: number | undefined }[] = [];
-					const misses: { id: EntryId; usd: number | null }[] = [];
+					const misses: { id: EntryId; data: Notice }[] = [];
 					let previousLast = 0;
 					let cursor: Parameters<typeof api.entries>[2];
 					do {
@@ -85,7 +86,7 @@ export default defineFacet((host) => {
 							if (TurnStatsEntry.is(entry)) {
 								previousLast = Math.max(previousLast, entry.data.lastEntry);
 							} else if (CacheWarning.is(entry)) {
-								misses.push({ id: entry.id, usd: entry.data.extraUsd });
+								misses.push({ id: entry.id, data: entry.data });
 							} else if (ToolResultEntry.is(entry)) {
 								for (const message of entry.model ?? []) {
 									if (message.role === "toolResult") tools.push({ id: entry.id, ms: message.durationMs });
@@ -105,12 +106,14 @@ export default defineFacet((host) => {
 						? task : await open.durable.getTask(firstGeneration, ctx);
 					if (!current.length) return;
 					const total = await open.durable.usage(ctx).then(sessionTotal, () => null);
+					const rows = matchMisses(current, misses.filter(({ id }) => id > previousLast));
 					const summary = summarize(
 						current.map(({ message }) => message), first?.startedAt, endedAt,
 						tools.filter(({ id }) => id > previousLast).map(({ ms }) => ms),
-						misses.filter(({ id }) => id > previousLast).map(({ usd }) => usd), total,
+						rows.map(row => row.extraUsd), total,
 					);
 					if (!summary) return;
+					if (summary.details) summary.details.missRows = rows;
 					const { last: lastEntry } = run;
 					const conversation = await open.durable.conversation(api.conversationId, ctx);
 					await conversation?.commit((tx) => tx.appendEntry(TurnStatsEntry, api.conversationId, { data: { ...summary, lastEntry } }), ctx);

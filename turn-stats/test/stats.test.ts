@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cacheFraction, sessionTotal, summarize } from "../stats.ts";
+import { cacheFraction, matchMisses, severity, sessionTotal, summarize } from "../stats.ts";
 
 const response = (output: number, total: number, durationMs?: number) => ({ usage: { input: 0, cacheRead: 0, cacheWrite: 0, output, cost: { total } }, durationMs });
 
@@ -56,4 +56,27 @@ test("no invented percentages, times or costs for unavailable data", () => {
 test("session snapshots include model and tool ledgers", () => {
 	const spend = (total: number) => ({ cost: { total } });
 	assert.equal(sessionTotal({ models: { a: spend(1), b: spend(2) }, tools: { c: spend(4) } }), 7);
+});
+
+test("consecutive partial misses count even when the second warning was suppressed", () => {
+	const requests = [241, 245, 249, 254, 260, 264].map(id => ({ id, message: { timestamp: id * 1000 } }));
+	const first = { tokens: 2420, read: 54178, idleMs: 29034, extraUsd: 0.018392, at: 260000 };
+	const rows = matchMisses(requests, [
+		{ id: 255, data: { ...first, at: 255000 } }, // abandoned response
+		{ id: 259, data: first },
+		{ id: 263, data: { tokens: 2570, read: 57722, idleMs: 5313, extraUsd: 0.019532, at: 264000, quiet: true } },
+	]);
+	assert.deepEqual(rows.map(r => [r.request, r.read + r.tokens, r.tokens]), [[5, 56598, 2420], [6, 60292, 2570]]);
+	const stats = summarize([response(8029, 1.6168772)], 0, 453304, [], rows.map(r => r.extraUsd))!;
+	assert.equal(stats.details!.misses, 2);
+	assert.equal(stats.details!.missUsd!.toFixed(6), '0.037924');
+	assert.equal(severity(stats.details!.missUsd, stats.costUsd)?.level, 'minor');
+});
+
+test("severity uses inclusive moderate boundaries and requires known pricing", () => {
+	assert.equal(severity(0.05, 1)?.level, "moderate");
+	assert.equal(severity(0.2, 1)?.level, "moderate");
+	assert.equal(severity(0.21, 1)?.level, "severe");
+	assert.equal(severity(null, 1), null);
+	assert.equal(severity(1, 0), null);
 });

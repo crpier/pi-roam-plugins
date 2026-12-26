@@ -37,6 +37,7 @@ test("one persisted summary per turn, with cache and cumulative usage", { timeou
 			assert.ok(a.details.cacheWrite > 0);
 			assert.ok(b.details.cacheRead > 0);
 			assert.equal(b.details.misses, 0);
+			assert.deepEqual(b.details.missRows, []);
 			assert.equal(b.details.sessionUsd, a.costUsd + b.costUsd);
 		} finally { await h.close(ctx); }
 	} finally { await server.close(ctx); }

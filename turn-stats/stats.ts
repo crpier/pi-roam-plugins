@@ -1,3 +1,31 @@
+import type { Notice } from "./plugin.ts";
+
+type MissRow = { request: number; read: number; tokens: number; idleMs: number; extraUsd: number | null };
+
+// Notices precede their assistant entry. Ignore notices for responses that never committed.
+export function matchMisses(
+	responses: readonly { id: number; message: { timestamp: number } }[],
+	notices: readonly { id: number; data: Notice }[],
+): MissRow[] {
+	const rows: MissRow[] = [];
+	let next = 0;
+	for (const [index, response] of responses.entries()) {
+		while (next < notices.length && notices[next]!.id < response.id) {
+			const { at, read, tokens, idleMs, extraUsd } = notices[next++]!.data;
+			if (at === response.message.timestamp && read !== undefined) {
+				rows.push({ request: index + 1, read, tokens, idleMs, extraUsd });
+			}
+		}
+	}
+	return rows;
+}
+
+export function severity(usd: number | null, total: number) {
+	if (usd === null || total <= 0) return null;
+	const share = usd / total;
+	return { share, level: share < 0.05 ? "minor" as const : share <= 0.2 ? "moderate" as const : "severe" as const };
+}
+
 export type Response = {
 	readonly durationMs?: number;
 	readonly usage: { readonly input: number; readonly cacheRead: number; readonly cacheWrite: number; readonly output: number; readonly cost: { readonly total: number } };
@@ -20,6 +48,7 @@ export type TurnDetails = {
 	tools: number;
 	measuredTools: number;
 	misses: number;
+	missRows?: MissRow[];
 	missUsd: number | null;
 	sessionUsd: number | null;
 };
