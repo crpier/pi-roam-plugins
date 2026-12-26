@@ -15,6 +15,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from portability import (
     API,
+    CATALOG,
+    CATALOG_SCOPE,
     MAX,
     Failure,
     access,
@@ -27,11 +29,13 @@ from portability import (
 
 DAY = 86400
 INTERVAL = DAY + 600
-SCHEMA = """
+CONTROL = """
 CREATE TABLE IF NOT EXISTS control (
  id INTEGER PRIMARY KEY CHECK(id=1), grant_id TEXT NOT NULL, phase TEXT NOT NULL, since INTEGER NOT NULL,
  through INTEGER, due INTEGER NOT NULL, note TEXT, job TEXT, lo INTEGER, hi INTEGER,
  submitted INTEGER, latest INTEGER, attempts INTEGER NOT NULL DEFAULT 0);
+"""
+SCHEMA = """
 CREATE TABLE IF NOT EXISTS exports (
  id INTEGER PRIMARY KEY, lo INTEGER NOT NULL, hi INTEGER NOT NULL,
  completed INTEGER NOT NULL, retained INTEGER NOT NULL, skipped INTEGER NOT NULL);
@@ -44,11 +48,19 @@ CREATE TABLE IF NOT EXISTS versions (
 """
 
 
-def opened(path, grant):
+CATALOG_SCHEMA = """
+CREATE TABLE IF NOT EXISTS snapshots(sha TEXT PRIMARY KEY, body BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS captures(
+ job TEXT PRIMARY KEY, requested INTEGER, exported INTEGER, downloaded INTEGER,
+ parts TEXT, sha TEXT, imported INTEGER);
+"""
+
+
+def opened(path, grant, catalog=False):
     db = sqlite3.connect(path, timeout=5)
     os.chmod(path, 0o640)
     db.row_factory = sqlite3.Row
-    db.executescript(SCHEMA)
+    db.executescript(CONTROL + (CATALOG_SCHEMA if catalog else SCHEMA))
     fingerprint = hashlib.sha256(grant["refresh_token"].encode()).hexdigest()
     with db:
         db.execute(
@@ -170,17 +182,125 @@ def update(db, phase, due, note=None):
         )
 
 
-def step(db, grant, now):
+def preserve(db, folder, state, result, urls):
+    from vault import digest, seal, unseal
+
+    folder.mkdir(mode=0o700, exist_ok=True)
+    parts = []
+    for url in urls:
+        data = download(url)
+        sha = digest(data)
+        path = folder / sha
+        if not path.exists():
+            temp = folder / ".partial"
+            with temp.open("wb") as out:
+                out.write(seal(data, "zip:" + sha))
+                out.flush()
+                os.fsync(out.fileno())
+            temp.replace(path)
+        check(unseal(path.read_bytes(), "zip:" + sha) == data, "archive verification")
+        parts.append(sha)
+    fd = os.open(folder, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    with db:
+        db.execute(
+            "INSERT INTO captures(job,requested,exported,downloaded,parts) VALUES(?,?,?,?,?)",
+            (
+                state["job"],
+                state["submitted"],
+                int(instant(result["exportTime"]).timestamp()),
+                int(time.time()),
+                json.dumps(parts),
+            ),
+        )
+        db.execute("UPDATE control SET phase='archived', note=NULL WHERE id=1")
+
+
+def publish(db, folder, state):
+    from catalog import parse
+    from vault import digest, read_snapshot, seal, unseal
+
+    capture = db.execute(
+        "SELECT * FROM captures WHERE job=?", (state["job"],)
+    ).fetchone()
+
+    def parts():
+        for sha in json.loads(capture["parts"]):
+            check(re.fullmatch("[a-f0-9]{64}", sha), "invalid part")
+            yield unseal((folder / sha).read_bytes(), "zip:" + sha)
+
+    payload = parse(parts())
+    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+    check(len(data) <= 16 * 1024**2, "catalog size limit")
+    sha = digest(data)
+    now = int(time.time())
+    with db:
+        db.execute(
+            "INSERT OR IGNORE INTO snapshots VALUES(?,?)",
+            (sha, seal(data, "catalog:" + sha)),
+        )
+        check(read_snapshot(db, sha) == payload, "snapshot verification")
+        db.execute(
+            "UPDATE captures SET sha=?, imported=? WHERE job=?",
+            (sha, now, state["job"]),
+        )
+        db.execute(
+            """UPDATE control SET phase='ready',through=?,latest=?,note=NULL,attempts=0,
+            due=submitted+?,job=NULL,lo=NULL,hi=NULL WHERE id=1""",
+            (capture["exported"], now, INTERVAL),
+        )
+
+
+def step(db, grant, now, raw=None):
     state = db.execute("SELECT * FROM control").fetchone()
     phase = state["phase"]
+    if os.environ.get("YOUTUBE_REPLAY") == "1":
+        check(raw is not None and phase in ("blocked", "archived"), "not replayable")
+        check(
+            db.execute(
+                "SELECT 1 FROM captures WHERE job=? AND imported IS NULL",
+                (state["job"],),
+            ).fetchone(),
+            "nothing to replay",
+        )
+        publish(db, raw, state)
+        return
     if phase in ("blocked", "uncertain", "reauthorize") or now < state["due"]:
         return
     try:
-        token = access(grant)
+        if raw is not None:
+            if phase == "archived":
+                publish(db, raw, state)
+                return
+            check(grant.get("scope") == CATALOG_SCOPE, "wrong scope")
+            token = access(grant, CATALOG_SCOPE)
+        else:
+            token = access(grant)
         if phase == "ready":
-            lo = max(state["since"], (state["through"] or state["since"]) - 3600)
-            hi = now - 60
-            check(hi > lo, "invalid clock")
+            if raw is None:
+                lo = max(state["since"], (state["through"] or state["since"]) - 3600)
+                hi = now - 60
+                check(hi > lo, "invalid clock")
+                body = {
+                    "resources": ["myactivity.youtube"],
+                    "startTime": iso(lo),
+                    "endTime": iso(hi),
+                }
+            else:
+                from vault import cipher
+
+                cipher()  # Fail before requesting the export if the data key is unavailable.
+                permission = request(API, "/v1/accessType:check", token=token, data={})
+                check(
+                    set(permission.get("timeBasedResources", [])) == set(CATALOG)
+                    and not permission.get("oneTimeResources"),
+                    "time-based catalog consent required",
+                )
+                lo = hi = None
+                body = {"resources": list(CATALOG)}
             # Never repeat a possibly accepted initiation after a crash or network error.
             with db:
                 db.execute(
@@ -192,11 +312,7 @@ def step(db, grant, now):
                 API,
                 "/v1/portabilityArchive:initiate",
                 token=token,
-                data={
-                    "resources": ["myactivity.youtube"],
-                    "startTime": iso(lo),
-                    "endTime": iso(hi),
-                },
+                data=body,
             )
             check(
                 result.get("accessType") == "ACCESS_TYPE_TIME_BASED",
@@ -221,13 +337,18 @@ def step(db, grant, now):
             update(db, "pending", now + min(3600, 120 * 2 ** min(5, state["attempts"])))
             return
         check(result["state"] == "COMPLETE", "job not completed")
+        urls = result["urls"]
+        check(isinstance(urls, list) and 0 < len(urls) <= 8, "unexpected archive count")
+        if raw is not None:
+            preserve(db, raw, state, result, urls)
+            phase = "archived"
+            publish(db, raw, state)
+            return
         check(
             instant(result["startTime"]).timestamp() == state["lo"]
             and instant(result["exportTime"]).timestamp() == state["hi"],
             "export bounds mismatch",
         )
-        urls = result["urls"]
-        check(isinstance(urls, list) and 0 < len(urls) <= 8, "unexpected archive count")
         rows = []
         recognized = False
         for url in urls:
@@ -258,14 +379,17 @@ def step(db, grant, now):
 def main():
     os.umask(0o077)
     folder = Path(os.environ["STATE_DIRECTORY"])
-    with (folder / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    catalog = os.environ.get("YOUTUBE_FEED") == "catalog"
+    with (folder / ("catalog.lock" if catalog else "lock")).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
         grant = json.loads(
             (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "oauth").read_text()
         )
-        db = opened(folder / "history.sqlite", grant)
+        db = opened(
+            folder / ("catalog.sqlite" if catalog else "history.sqlite"), grant, catalog
+        )
         try:
-            step(db, grant, int(time.time()))
+            step(db, grant, int(time.time()), folder / "raw" if catalog else None)
         finally:
             db.close()
 

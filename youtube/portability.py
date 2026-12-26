@@ -6,6 +6,10 @@ from datetime import datetime
 from urllib.parse import urlencode, urlsplit
 
 SCOPE = "https://www.googleapis.com/auth/dataportability.myactivity.youtube"
+CATALOG = ("youtube.private_playlists", "youtube.subscriptions")
+CATALOG_SCOPE = " ".join(
+    "https://www.googleapis.com/auth/dataportability." + name for name in CATALOG
+)
 API = "dataportability.googleapis.com"
 TOKEN = "oauth2.googleapis.com"
 MAX = 32 * 1024**2
@@ -73,7 +77,7 @@ def request(host, path, *, token=None, data=None, download=False):
         c.close()
 
 
-def access(grant):
+def access(grant, expected=SCOPE):
     result = request(
         TOKEN,
         "/token",
@@ -82,7 +86,10 @@ def access(grant):
     )
     # OAuth may omit scope on refresh when unchanged. The owner setup verifies
     # the exact initial grant before installation.
-    check(set(result.get("scope", SCOPE).split()) == {SCOPE}, "wrong scope")
+    check(
+        set(result.get("scope", expected).split()) == set(expected.split()),
+        "wrong scope",
+    )
     return result["access_token"]
 
 

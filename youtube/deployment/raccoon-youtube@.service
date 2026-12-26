@@ -4,12 +4,12 @@ Description=One YouTube history query
 User=youtube-reader
 Group=youtube-data
 Environment=YOUTUBE_ZONE=UTC
-ExecStart=/usr/bin/python3 -I -B /opt/raccoon-youtube/reader.py /var/lib/raccoon-youtube/history.sqlite
+ExecStart=/usr/bin/python3 -E -s -B /opt/raccoon-youtube/reader.py /var/lib/raccoon-youtube/history.sqlite
 StandardInput=socket
 StandardOutput=socket
 StandardError=null
 RuntimeMaxSec=20
-MemoryMax=128M
+MemoryMax=256M
 LimitCORE=0
 PrivateNetwork=yes
 NoNewPrivileges=yes

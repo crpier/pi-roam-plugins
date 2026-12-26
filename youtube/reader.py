@@ -114,11 +114,118 @@ def query(db, req):
     return result
 
 
+CATALOG_VIEWS = {
+    "catalog": set(),
+    "playlists": {"q", "offset"},
+    "items": {"playlist", "q", "offset"},
+    "subscriptions": {"q", "offset"},
+}
+
+
+def catalog_query(db, req):
+    from vault import read_snapshot
+
+    view = req["view"]
+    q = req.get("q", "")
+    offset = req.get("offset", 0)
+    if (
+        set(req) - {"view"} - CATALOG_VIEWS[view]
+        or type(offset) != int
+        or not 0 <= offset <= 100000
+        or not isinstance(q, str)
+        or len(q) > 160
+    ):
+        raise ValueError
+    state = db.execute("SELECT phase,through,latest,due,note FROM control").fetchone()
+    through = state["through"]
+    coverage = {
+        "phase": state["phase"],
+        "issue": state["note"],
+        "as_of": stamp(through),
+        "last_success": stamp(state["latest"]),
+        "next_attempt": stamp(state["due"])
+        if state["phase"] in ("ready", "pending", "archived")
+        else None,
+        "stale": through is None or not 0 <= time.time() - through <= 93600,
+    }
+    result = {
+        "source": "youtube.private_playlists+subscriptions",
+        "zone": ZONE.key,
+        "coverage": coverage,
+        "rows": [],
+        "next": None,
+    }
+    latest = db.execute(
+        "SELECT sha FROM captures WHERE imported IS NOT NULL ORDER BY rowid DESC LIMIT 1"
+    ).fetchone()
+    if not latest:
+        if view != "catalog":
+            result["error"] = "No published catalog snapshot yet"
+        return result
+    snapshot = read_snapshot(db, latest["sha"])
+    playlists = snapshot["playlists"]
+    subscriptions = snapshot["subscriptions"]
+    if view == "catalog":
+        result["rows"] = [
+            {
+                "subscriptions": len(subscriptions),
+                "playlist_records": len(playlists),
+                "membership_files": sum(p["items"] is not None for p in playlists),
+                "entries": sum(len(p["items"] or []) for p in playlists),
+                "snapshots": db.execute(
+                    "SELECT count(*) FROM captures WHERE imported IS NOT NULL"
+                ).fetchone()[0],
+            }
+        ]
+        return result
+    if view == "subscriptions":
+        rows = subscriptions
+    elif view == "playlists":
+        rows = (
+            {
+                "playlist": p["playlist"],
+                "title": p["title"],
+                "basis": p["basis"],
+                "entries": len(p["items"]) if p["items"] is not None else None,
+            }
+            for p in playlists
+        )
+    else:
+        pid = req["playlist"]
+        if not isinstance(pid, str) or len(pid) > 100:
+            raise ValueError
+        rows = next((p["items"] for p in playlists if p["playlist"] == pid), None)
+        if rows is None:
+            return {
+                **result,
+                "error": "Playlist membership unavailable in latest snapshot",
+            }
+    count = 0
+    for data in rows:
+        if q and not any(
+            q.casefold() in v.casefold() for v in data.values() if isinstance(v, str)
+        ):
+            continue
+        count += 1
+        if count <= offset:
+            continue
+        if len(result["rows"]) >= 20 or len(json.dumps([result, data])) > 16000:
+            result["next"] = offset + len(result["rows"])
+            break
+        result["rows"].append(data)
+    return result
+
+
 def serve(path):
     line = sys.stdin.buffer.readline(4097)
     if len(line) > 4096 or not line.endswith(b"\n"):
         raise ValueError
     req = json.loads(line)
+    catalog = req["view"] in CATALOG_VIEWS
+    if catalog:
+        path = path.with_name("catalog.sqlite")
+        if not path.exists():
+            return {"error": "YouTube catalog not initialized; no snapshot available"}
     if not path.exists():
         return {"error": "YouTube history not initialized; no export available"}
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
@@ -127,7 +234,7 @@ def serve(path):
         db.execute("PRAGMA query_only=ON")
         db.execute("PRAGMA temp_store=MEMORY")
         db.execute("BEGIN")
-        return query(db, req)
+        return catalog_query(db, req) if catalog else query(db, req)
 
 
 if __name__ == "__main__":
