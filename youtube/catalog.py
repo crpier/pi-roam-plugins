@@ -52,7 +52,9 @@ def parse(parts):
                         strict=True,
                     )
                     fields = [key(v) for v in next(rows, [])]
-                    check(fields and len(fields) <= 256, "missing CSV header")
+                    check(fields, "missing CSV header")
+                    # Playlist metadata includes hundreds of numbered translation fields.
+                    check(len(fields) <= 1024, "catalog column limit")
                     if "playlistid" in fields and (
                         "playlisttitle" in fields or "playlisttitleoriginal" in fields
                     ):
@@ -70,7 +72,9 @@ def parse(parts):
                     }.intersection(fields):
                         kind = "items"
                         items = []
-                        files.append((stem, items))
+                        # Membership files use <title>-videos.csv; strip only the
+                        # final literal suffix (it can also occur in the title).
+                        files.append((stem.removesuffix("-videos"), items))
                     else:
                         check(False, "unknown catalog CSV layout")
                     for row in rows:
