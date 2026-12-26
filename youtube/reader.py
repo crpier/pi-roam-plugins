@@ -221,6 +221,10 @@ def serve(path):
     if len(line) > 4096 or not line.endswith(b"\n"):
         raise ValueError
     req = json.loads(line)
+    if req["view"] in ("likes_status", "likes", "video"):
+        from likes import project
+
+        return project(path.parent / "likes", req, stamp)
     catalog = req["view"] in CATALOG_VIEWS
     if catalog:
         path = path.with_name("catalog.sqlite")

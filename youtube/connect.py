@@ -13,10 +13,15 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from portability import CATALOG_SCOPE, SCOPE, TOKEN, access, check, request
+from portability import CATALOG_SCOPE, LIKES_SCOPE, SCOPE, TOKEN, access, check, request
 
 
-def consent(client, notice, catalog=False):
+def scope(catalog, likes):
+    check(not (catalog and likes), "one feed per grant")
+    return LIKES_SCOPE if likes else CATALOG_SCOPE if catalog else SCOPE
+
+
+def consent(client, notice, catalog=False, likes=False):
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
     challenge = (
@@ -43,6 +48,15 @@ def consent(client, notice, catalog=False):
         if catalog
         else "<label>Initial import from <select name=days><option>7</option><option>90</option><option>365</option></select> days ago</label>"
     )
+
+    instructions = "Choose the same account and <b>180 days</b> (or 30 days). If Google requests other services, cancel."
+    policy = "Use of information received from the Data Portability API adheres to the Data Portability API user data and developer policy, including Limited Use requirements."
+    if likes:
+        heading = "Connect YouTube Liked videos"
+        instructions = "Choose the same account. Google should request read-only YouTube account access only. Cancel if asked for changes or other services."
+        choice = "<input type=hidden name=feed value=likes>"
+        disclosure = "Authorize daily reads of your Liked videos playlist, channel identifier and video metadata via YouTube API Services. This separate offline permission allows reading your YouTube account but this collector only reads those resources. No ratings, edits, downloads or paid requests. Your server stores the refresh grant privately and keeps only the current encrypted API cache; entries are refreshed or removed before 30 days. Revoke or request removal to stop use."
+        policy = 'Use is subject to <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a> and the <a href="https://policies.google.com/privacy">Google Privacy Policy</a>. For deletion stop this collector and remove its grant and cache as documented. You can also <a href="https://security.google.com/settings/security/permissions">revoke Google access</a> (may affect other grants in the same project).'
 
     class Callback(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -73,10 +87,10 @@ def consent(client, notice, catalog=False):
                     200,
                     f"""<title>YouTube · Private setup</title><h2>{heading}</h2>
             <p>{html.escape(notice)}</p>
-            <p>Choose the account that owns this project and <b>180 days</b> (or 30 days). If Google requests other services, cancel.</p>
+            <p>{instructions}</p>
             <p>{disclosure}</p>
             <p>On request, results can reach your configured AI provider and Pi conversation history. No automatic AI queries or transcript downloads. Disable collection separately from the Pi switch. See the operator guide for disconnection and removal.</p>
-            <p>Use of information received from the Data Portability API adheres to the Data Portability API user data and developer policy, including Limited Use requirements.</p>
+            <p>{policy}</p>
             <form method=post action=/begin>{choice}<p><button>Approve local storage and continue to Google</button></p></form>""",
                 )
             if u.path != "/callback" or not started:
@@ -104,12 +118,12 @@ def consent(client, notice, catalog=False):
             if self.headers.get("Content-Length") not in ("6", "7", "8", "10"):
                 return self.reply(400, "Invalid range")
             value = self.rfile.read(int(self.headers["Content-Length"]))
-            if catalog:
-                if value != b"feed=lists":
+            if catalog or likes:
+                if value != (b"feed=likes" if likes else b"feed=lists"):
                     return self.reply(400, "Invalid feed")
             elif value not in (b"days=7", b"days=90", b"days=365"):
                 return self.reply(400, "Invalid range")
-            days = 0 if catalog else int(value[5:])
+            days = 0 if catalog or likes else int(value[5:])
             started = True
             self.reply(303, "", url)
 
@@ -130,7 +144,7 @@ def consent(client, notice, catalog=False):
                 "client_id": client["client_id"],
                 "redirect_uri": redirect,
                 "response_type": "code",
-                "scope": CATALOG_SCOPE if catalog else SCOPE,
+                "scope": scope(catalog, likes),
                 "access_type": "offline",
                 "include_granted_scopes": "false",
                 "prompt": "consent",
@@ -163,12 +177,12 @@ def consent(client, notice, catalog=False):
     )
 
 
-def authorize(path, notice, not_before, catalog=False):
+def authorize(path, notice, not_before, catalog=False, likes=False):
     check(path.is_file() and not path.is_symlink(), "need a desktop client file")
     spec = json.loads(path.read_text())["installed"]
     client = {k: spec[k] for k in ("client_id", "client_secret")}
-    days, result = consent(client, notice, catalog)
-    expected = CATALOG_SCOPE if catalog else SCOPE
+    expected = scope(catalog, likes)
+    days, result = consent(client, notice, catalog, likes)
     check(
         set(result["scope"].split()) == set(expected.split())
         and result.get("refresh_token"),
@@ -180,7 +194,7 @@ def authorize(path, notice, not_before, catalog=False):
         "since": int(time.time()) - days * 86400,
         "not_before": not_before,
     }
-    if catalog:
+    if catalog or likes:
         grant["scope"] = expected
     else:
         access(grant)
@@ -191,7 +205,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("client", type=Path)
     parser.add_argument("destination", type=Path)
-    parser.add_argument(
+    feed = parser.add_mutually_exclusive_group()
+    feed.add_argument(
+        "--likes",
+        action="store_true",
+        help="YouTube Data API read-only likes instead of activity",
+    )
+    feed.add_argument(
         "--catalog",
         action="store_true",
         help="private playlists and subscriptions instead of activity",
@@ -203,6 +223,7 @@ def main():
         "Save a new grant on this machine for your private collector.",
         0,
         args.catalog,
+        args.likes,
     )
     with args.destination.open("x") as out:
         json.dump(grant, out)

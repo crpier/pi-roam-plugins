@@ -5,6 +5,7 @@ import json
 from datetime import datetime
 from urllib.parse import urlencode, urlsplit
 
+LIKES_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
 SCOPE = "https://www.googleapis.com/auth/dataportability.myactivity.youtube"
 CATALOG = ("youtube.private_playlists", "youtube.subscriptions")
 CATALOG_SCOPE = " ".join(
@@ -57,6 +58,10 @@ def request(host, path, *, token=None, data=None, download=False):
             # Never log OAuth bodies, API errors containing identities, or signed URLs.
             labels = [
                 "SERVICE_DISABLED",
+                "accessNotConfigured",
+                "quotaExceeded",
+                "dailyLimitExceeded",
+                "rateLimitExceeded",
                 "BILLING_DISABLED",
                 "PERMISSION_DENIED",
                 "INVALID_ARGUMENT",

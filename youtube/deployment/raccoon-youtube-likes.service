@@ -1,0 +1,22 @@
+[Unit]
+Description=Refresh YouTube Liked videos
+ConditionPathExists=/etc/raccoon-youtube/likes.cred
+After=network-online.target
+[Service]
+Type=oneshot
+User=youtube-sync
+Group=youtube-data
+LoadCredentialEncrypted=catalog-key:/etc/raccoon-youtube/catalog-key.cred
+LoadCredentialEncrypted=oauth:/etc/raccoon-youtube/likes.cred
+StateDirectory=raccoon-youtube
+StateDirectoryMode=0750
+UMask=0077
+ExecStart=/usr/bin/python3 -E -s -B /opt/raccoon-youtube/likes.py
+TimeoutStartSec=20min
+MemoryMax=512M
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes

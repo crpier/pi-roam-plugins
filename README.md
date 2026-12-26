@@ -31,7 +31,7 @@ Run as the Pi owner, with the appropriate Pi selector if needed. Keep that folde
 | [voice](voice/) | Voice calls, thread delegation and optional caption history | OpenAI API key, microphone and HTTPS or localhost |
 | [web-tools](web-tools/) | Public search and page extraction through hosted providers | URLs and queries leave your Pi; never use private links |
 | [browser/plugin](browser/) | Scoped signed-in browsing and selected cart actions | [Isolated Linux browser worker](browser/README.md), human sign-in |
-| [youtube/plugin](youtube/) | Search YouTube activity, private playlists and subscriptions | [Private Data Portability collector and reader](youtube/README.md) |
+| [youtube/plugin](youtube/) | Search YouTube activity, private playlists, subscriptions and liked video metadata | [Private Google collectors and reader](youtube/README.md) |
 | [health-connect/plugin](health-connect/) | On-demand Health Connect analytics | [Android source, receiver and private analytics worker](health-connect/README.md) |
 | [health-connect/alerts/plugin](health-connect/alerts/) | Contact silence inbox for Capture | Optional timer and incident worker; independent of analytics |
 
