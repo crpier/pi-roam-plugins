@@ -220,7 +220,7 @@ function Fold({
 	return (
 		<section aria-labelledby={label} data-threads-group={group}>
 			<Button aria-expanded={open} className={styles.fold} hierarchy="tertiary" onClick={toggle}>
-				<span id={label}>{t(group)}</span>
+				<span className={styles.groupLabel} id={label}>{t(group)}</span>
 				{count === undefined || count === 0 ? null : (
 					<span className={styles.count}>{more === undefined ? count : `${count}+`}</span>
 				)}

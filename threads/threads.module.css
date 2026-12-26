@@ -97,6 +97,25 @@
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
 }
+
+.groupLabel {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	color: var(--semantic-color-text-primary);
+	font-size: 0.875em;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+.groupLabel::after {
+	content: "";
+	flex: 1;
+	border-block-start: 1px solid var(--semantic-color-border-edge);
+}
+
 /* At the line's end, beside the arrow. */
 .count {
 	margin-inline-start: auto;
