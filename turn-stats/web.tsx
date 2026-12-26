@@ -8,7 +8,8 @@ import styles from "./web.module.css";
 // Render historical warnings from before the merge.
 const LegacyWarning = plugin("crpier.cachemiss").entry<Notice>("warning");
 const messages = turnstats.messages({ en: {
-	miss: (gap: string, tokens: string) => `Cache miss after ${gap}: ~${tokens} tokens`,
+	miss: (tokens: string) => `Cache miss: ~${tokens} tokens`,
+	missAfter: (gap: string, tokens: string) => `Cache miss after ${gap}: ~${tokens} tokens`,
 	extraCost: (usd: string) => ` · ~${usd} extra`,
 	help: "Estimated from consecutive requests to the same model. Prompt changes can also cause misses.",
 	label: "Turn stats",
@@ -68,7 +69,7 @@ function Warning({ entry: { data } }: EntryRendererProps<Notice>) {
 		<div className={styles.warning} data-cache-miss="" title={t("help")}>
 			<span aria-hidden="true"><WarningIcon /></span>
 			<span>
-				{t("miss", requestGap(data.idleMs), tokens)}
+				{data.idleMs >= 5 * 60_000 ? t("missAfter", requestGap(data.idleMs), tokens) : t("miss", tokens)}
 				{data.extraUsd !== null && data.extraUsd >= 0.01 ? t("extraCost", currency.format(data.extraUsd)) : null}
 			</span>
 		</div>
