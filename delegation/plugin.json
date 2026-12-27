@@ -1,7 +1,7 @@
 {
 	"name": "crpier.delegation",
-	"version": "0.1.0",
-	"title": "Delegation spike",
-	"description": "Test-only bounded delegation in a single session.",
-	"requires": ["pi.harness", "pi.sessions"]
+	"version": "0.2.0",
+	"title": "Recursive delegation",
+	"description": "Bounded, asynchronous delegation through native agent conversations.",
+	"requires": ["pi.harness", "pi.sessions", "pi.subagents"]
 }

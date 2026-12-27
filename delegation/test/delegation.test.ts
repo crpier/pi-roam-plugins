@@ -2,16 +2,33 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
-import { testServer, testHarness, TEST_MODEL_PROVIDER } from "@earendil-works/pi-roam/v1/testing";
+import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
+import { builtInPlugin, owner, TEST_MODEL_PROVIDER, testHarness, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { TOOL, Tree } from "../worker.ts";
+
 const root = fileURLToPath(new URL("../", import.meta.url));
-const ask = (task: string) => fauxAssistantMessage([fauxToolCall(TOOL, { task })], { stopReason: "toolUse" });
+const ask = (task: string) =>
+	fauxAssistantMessage([fauxToolCall(TOOL, { task, wait: true })], { stopReason: "toolUse" });
 const text = (value: string) => fauxAssistantMessage([fauxText(value)]);
-it("delegates twice without pi.subagents", async () => {
+it("delegates twice with native operational tools off", async () => {
 	const t = await testServer({ plugins: [root, TEST_MODEL_PROVIDER] }, ctx);
 	try {
-		const h = await testHarness(t, { plugins: [root], settings: "agent thing" }, ctx);
+		const principal = await owner(t, ctx);
+		const things = await t.host.get(Things, {}, ctx);
+		const h = await testHarness(t, { plugins: [root, builtInPlugin("subagents")], settings: "agent thing" }, ctx);
+		await makeThing(
+			things,
+			SubagentToolsKind,
+			{
+				workspace: h.session,
+				name: "Subagents",
+				input: { enabled: false },
+				by: { kind: "person", person: principal.person },
+			},
+			ctx,
+		);
 		try {
 			const seen: string[] = [];
 			h.respond([
@@ -41,12 +58,15 @@ it("delegates twice without pi.subagents", async () => {
 			);
 			assert.deepEqual(
 				h.results().map((r) => JSON.parse(r.text)),
-				[{ name: "Lead", text: "lead result" }],
+				[{ name: "Lead", text: "lead result", conversation: tree.edges[0].child, state: "answered" }],
 			);
 			await h.restart(ctx);
-			h.respond([ask("second lead"), text("done")]);
+			h.respond([
+				fauxAssistantMessage([fauxToolCall(TOOL, { task: "test", name: "Lead" })], { stopReason: "toolUse" }),
+				text("done"),
+			]);
 			await h.ask("again", ctx);
-			assert.match(h.results().at(-1)!.text, /Delegation quota reached/);
+			assert.match(h.results().at(-1)!.text, /unused name/);
 			assert.deepEqual(await (await h.harness(ctx)).durable.snapshot(Tree, ctx), tree);
 			assert.deepEqual(h.errors, []);
 		} finally {

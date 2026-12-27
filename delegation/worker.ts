@@ -1,121 +1,171 @@
 import {
-	AssistantEntry,
+	arr,
+	bool,
 	contribute,
 	defineFacet,
+	idOf,
+	int,
 	invalid,
 	obj,
+	oneOf,
+	opt,
 	str,
-	until,
-	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { chord, defineDoc, defineExtension, defineTask } from "@earendil-works/pi-roam/v1/worker";
+import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
+import { chord, defineExtension } from "@earendil-works/pi-roam/v1/worker";
 import {
 	answered,
 	defineTool,
+	getThingWith,
 	HarnessPlugins,
+	HeldThings,
 	SessionHarness,
 	SessionSettings,
 } from "@earendil-works/pi-roam/v1/worker/harness";
-
+import { cascade, jobs, Owner, Tree } from "./jobs.ts";
 import { delegationPlugin as p } from "./plugin.ts";
-export const TOOL = "crpier_delegate";
-export const Tree = defineDoc<{ edges: { parent: string; child: string; depth: number }[] }>({
-	kind: p.id("tree"),
-	version: 1,
-	scope: "session",
-	initial: () => ({ edges: [] }),
-	checkpointWhen: () => true,
-});
-// A completed owner keeps each conversation independent of the calling tool's lifetime.
-const Owner = defineTask<null, { phase: "create" }, null>({
-	name: p.id("owner"),
-	version: 1,
-	initial: () => ({ phase: "create" }),
-	phases: {
-		create: (_, run, ctx) =>
-			run.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), ctx),
-	},
-	abort: (_, run, ctx) => run.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx),
-});
+import { LIST, plan, STOP, subtree, TOOL } from "./policy.ts";
+export { TOOL, Tree };
+const name = str({ min: 1, max: 100 });
 export default defineFacet((host) => {
 	contribute(host, p.id("delegation"), (self) => {
-		const harness = self.registry(SessionHarness);
-		const settings = self.registry(SessionSettings);
+		const harness = self.registry(SessionHarness),
+			settings = self.registry(SessionSettings),
+			held = self.registry(HeldThings);
+		const Job = jobs(settings, harness);
 		self.contribute(HarnessPlugins, [
 			defineExtension({
 				name: p.id("runtime"),
-				tasks: [Owner],
+				tasks: [Owner, Job],
 				tools: [
 					defineTool({
 						name: TOOL,
+						structuredOutputSchema: obj({
+							name,
+							conversation: str(),
+							queued: opt(bool()),
+							state: opt(str()),
+							text: opt(str()),
+						}),
 						direct: true,
+						replay: "safe",
 						description:
-							"Delegate a single task to a fresh child and wait for its answer. One lead and one worker per session.",
-						parameters: obj({ task: str() }),
-						structuredOutputSchema: obj({ name: str(), text: str() }),
-						replay: "unsafe",
-						execute: async ({ task }, api, ctx) => {
-							const open = harness.value,
-								s = settings.value;
-							if (!open?.objects || !s?.known || s.ended || !task.trim())
+							"Delegate a self-contained task to an independent child. Async by default; its final report resumes you. Do not poll. wait:true returns the answer instead. Lead can delegate; worker and read-only reviewer cannot. tools and maxDepth only narrow grants. Native Subagents must be switched off.",
+						parameters: obj({
+							task: str({ min: 1, max: 32000 }),
+							name: opt(name),
+							profile: opt(oneOf("lead", "worker", "reviewer")),
+							tools: opt(arr(str())),
+							maxDepth: opt(int({ min: 1, max: 8 })),
+							wait: opt(bool()),
+						}),
+						execute: async (args, api, ctx) => {
+							const s = settings.value;
+							if (!s?.known || s.ended || !args.task.trim())
 								throw invalid("args", "Need an active session and task");
-							const agent = withTicks(open.objects.agent, "spawn");
-							if (!agent) throw invalid("args", "No spawn permission");
+							const nearest = held.value?.things.get(SubagentToolsKind.name)?.at(-1);
+							const id = nearest && idOf(SubagentToolsKind, nearest);
+							if (
+								!id ||
+								(await chord(
+									async (root) => (await getThingWith(SubagentToolsKind, id, "use", root)).enabled.value,
+									ctx,
+								))
+							)
+								throw invalid("args", "Switch off native Subagents tools first.");
 							const parent = conversationKey(api.conversationId);
-							const { key, depth, anchor } = await api.commit(async (tx) => {
+							const offered = (await api.agent(ctx)).tools.map((t) => t.name);
+							const taken = Array.from(s.conversations.values()).flatMap((c) => (c.name ? [c.name] : []));
+							const row = await api.commit(async (tx) => {
 								const { edges } = await tx.doc(Tree);
-								const level = parent === s.main ? 0 : edges.find((e) => e.child === parent)?.depth;
-								if (level === undefined || level >= 2) throw invalid("args", "Not a delegating parent");
-								if (edges.length >= 2 || edges.some((e) => e.parent === parent))
-									throw invalid("args", "Delegation quota reached");
+								const call = String(api.taskId);
+								const existing = edges.find((e) => e.call === call);
+								if (existing) return { ...existing };
+								const spec = plan(edges, parent, s.main, offered, taken, args);
 								const anchor = await tx.createTask(Owner, null, {
 									ownership: { kind: "conversation" },
 									conversationId: api.conversationId,
 									background: true,
 								});
-								const child = await tx.createConversation({ ownership: { kind: "task", taskId: anchor } });
-								const key = conversationKey(child.id),
-									depth = level + 1;
-								edges.push({ parent, child: key, depth });
-								return { key, depth, anchor };
+								const ownership = { ownership: { kind: "task", taskId: anchor } } as const;
+								const child = conversationKey((await tx.createConversation(ownership)).id);
+								const sender = parent === s.main ? "main" : s.conversations.get(parent)!.name!;
+								const job = await tx.createTask(Job, { child, parent, task: args.task, sender }, ownership);
+								const row = {
+									...spec,
+									parent,
+									child,
+									call,
+									job,
+									wait: args.wait ?? false,
+									status: "starting" as const,
+								};
+								edges.push(row);
+								return row;
 							}, ctx);
-							const name = depth === 1 ? "Lead" : "Worker";
-							try {
-								await chord(
-									(c) => agent.addAgent({ conversation: key, name, tools: depth === 1 ? [TOOL] : [] }, c),
-									ctx,
-								);
-							} catch (error) {
-								await open.durable.abortTask(anchor, ctx);
-								throw error;
-							}
-							await until(settings, (v) => v?.known === true && v.conversations.get(key)?.name === name, ctx);
-							const id = await open.submit(
-								key,
-								{
-									text: task,
-									requestId: `delegate:${key}`,
-									author: {
-										kind: "conversation",
-										conversation: parent,
-										name: depth === 1 ? "main" : "Lead",
-										...(depth === 1 ? { main: true } : {}),
-									},
-								},
-								ctx,
-							);
-							const result = await (await open.durable.submission(id, ctx))!.wait(ctx);
-							if (result.type !== "input" || result.status !== "done")
-								throw invalid("args", `Child ended: ${result.status}`);
-							const text = await api.commit(async (tx) => {
-								const m = (await tx.entry(AssistantEntry, result.answer))?.model?.[0];
-								return m?.role === "assistant"
-									? m.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("")
-									: "";
-							}, ctx);
-							return answered({ name, text });
+							const identity = { name: row.name, conversation: row.child };
+							if (!row.wait) return answered({ ...identity, queued: true });
+							const { outcome } = (await api.waitForTask(row.job, ctx)).state;
+							if (outcome.status !== "completed") throw invalid("args", `Job ended: ${outcome.status}`);
+							return answered({ ...identity, ...outcome.result });
 						},
+					}),
+					defineTool({
+						name: LIST,
+						structuredOutputSchema: obj({
+							agents: arr(
+								obj({
+									parent: str(),
+									conversation: str(),
+									name,
+									depth: int(),
+									profile: str(),
+									status: str(),
+									summary: opt(str()),
+								}),
+							),
+						}),
+						direct: true,
+						replay: "safe",
+						description: "List your delegated subtree and recent outcome summaries.",
+						parameters: obj({}),
+						execute: async (_, api, ctx) =>
+							answered({
+								agents: await api.commit(
+									async (tx) =>
+										subtree((await tx.doc(Tree)).edges, conversationKey(api.conversationId))
+											.filter((e) => e.child !== conversationKey(api.conversationId))
+											.map(({ parent, child, name, depth, profile, status, summary }) => ({
+												parent,
+												conversation: child,
+												name,
+												depth,
+												profile,
+												status,
+												...(summary ? { summary } : {}),
+											})),
+									ctx,
+								),
+							}),
+					}),
+					defineTool({
+						name: STOP,
+						structuredOutputSchema: obj({ stopping: arr(str()) }),
+						direct: true,
+						replay: "safe",
+						description: "Request cancellation of a named child and all its descendants.",
+						parameters: obj({ name }),
+						execute: async ({ name }, api, ctx) =>
+							answered({
+								stopping: await api.commit(async (tx) => {
+									const { edges } = await tx.doc(Tree);
+									const parent = conversationKey(api.conversationId);
+									const target = subtree(edges, parent).find((e) => e.child !== parent && e.name === name);
+									if (!target) throw invalid("args", "Not a descendant");
+									return cascade(tx, subtree(edges, target.child));
+								}, ctx),
+							}),
 					}),
 				],
 			}),
