@@ -1,0 +1,20 @@
+{
+	"name": "@crpier/pi-roam-subagent-status",
+	"private": true,
+	"version": "0.1.0",
+	"type": "module",
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.10.0",
+		"@earendil-works/elanor-react": "^0.3.0"
+	},
+	"exports": {
+		"./contract": "./contract.ts"
+	},
+	"devDependencies": {
+		"@earendil-works/pi-roam": "1.10.0"
+	},
+	"scripts": {
+		"test:page": "node --import ../scripts/page-deps.mjs --import @earendil-works/pi-roam/v1/testing/page --test test/*.test.tsx",
+		"test": "node --import @earendil-works/pi-roam/v1/testing/register --test test/*.test.ts"
+	}
+}

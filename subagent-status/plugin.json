@@ -1,0 +1,7 @@
+{
+	"name": "crpier.agentstatus",
+	"version": "0.1.0",
+	"title": "Subagent status",
+	"description": "Recover finished subagents hidden by trailing display entries in the bar and list.",
+	"requires": ["pi.sessions", "pi.harness", "pi.subagents", "pi.transcript", "pi.providers"]
+}
