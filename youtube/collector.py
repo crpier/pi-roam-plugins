@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from exclusions import filter_catalog, fingerprints, ignored
 from portability import (
     API,
     CATALOG,
@@ -146,6 +147,7 @@ def archive(raw, lo, hi):
 
 def commit(db, rows, state, completed):
     lo, hi = state["lo"], state["hi"]
+    rows = [row for row in rows if not row or not ignored(row[1])]
     unique = {(row[0], row[1]): row for row in rows if row}
     with db:
         batch = db.execute(
@@ -232,7 +234,7 @@ def publish(db, folder, state):
             check(re.fullmatch("[a-f0-9]{64}", sha), "invalid part")
             yield unseal((folder / sha).read_bytes(), "zip:" + sha)
 
-    payload = parse(parts())
+    payload = filter_catalog(parse(parts()))
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
     check(len(data) <= 16 * 1024**2, "catalog size limit")
     sha = digest(data)
@@ -378,6 +380,7 @@ def step(db, grant, now, raw=None):
 
 def main():
     os.umask(0o077)
+    fingerprints()
     folder = Path(os.environ["STATE_DIRECTORY"])
     catalog = os.environ.get("YOUTUBE_FEED") == "catalog"
     with (folder / ("catalog.lock" if catalog else "lock")).open("a") as lock:

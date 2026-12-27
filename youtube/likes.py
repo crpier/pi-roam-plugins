@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlencode
 
+from exclusions import fingerprints, ignored
 from portability import LIKES_SCOPE, Failure, access, check, instant, request
 from vault import seal, unseal
 
@@ -127,11 +128,24 @@ def collect(token, old, now):
         "channel mismatch or missing likes",
     )
     rows, total, omitted = membership(token, playlist)
-    fetched = enrich(token, rows, old.get("rows", {}), now)
+    # Validate upstream completeness before filtering. Never ask for an
+    # excluded video's details, even when the previous cache has expired.
+    excluded = [vid for vid in rows if ignored(vid)]
+    for vid in excluded:
+        del rows[vid]
+    previous = old.get("rows", {})
+    fetched = enrich(token, rows, previous, now)
+    for vid, row in rows.items():
+        prior = previous.get(vid)
+        if "details" not in row and (
+            not prior or "details" in prior or prior.get("metadata_issue")
+        ):
+            row["metadata_issue"] = True
     return {
         "as_of": now,
         "owner": owner,
-        "reported": total,
+        "reported": max(0, total - len(excluded)),
+        "possibly_capped": total >= 5000,
         "omitted": omitted,
         "requested": fetched,
         "rows": rows,
@@ -160,7 +174,62 @@ def load(path, now):
     state = json.loads(raw)
     if not 0 <= now - state["as_of"] < 6 * DAY:
         return {}
+    if fingerprints():
+        rows = state["rows"]
+        before = len(rows)
+        state["rows"] = {vid: row for vid, row in rows.items() if not ignored(vid)}
+        if len(state["rows"]) != before:
+            state.setdefault("possibly_capped", state["reported"] >= 5000)
+            state["reported"] = max(
+                0, state["reported"] - (before - len(state["rows"]))
+            )
+            state["requested"] = min(state["requested"], len(state["rows"]))
     return state
+
+
+def issues(folder, req):
+    """Owner UI only. Join local transcript failures to current titles on read.
+
+    Never persist a second copy of metadata. Unlisted URLs never leave the Pi
+    for lookups. The input is a bounded set of canonical IDs, not URLs.
+    """
+    ids, offset = req.get("videos", []), req.get("offset", 0)
+    if (
+        set(req) - {"view", "videos", "offset"}
+        or type(offset) is not int
+        or not 0 <= offset <= 1000000
+        or not isinstance(ids, list)
+        or len(ids) > 20
+        or any(not re.fullmatch(VIDEO, v) for v in ids)
+    ):
+        raise ValueError
+    status = folder / "likes.json"
+    result = {"rows": [], "titles": {}, "total": 0, "problem": ""}
+    if not status.exists():
+        return result
+    now = int(time.time())
+    info = json.loads(status.read_text())
+    if info["phase"] != "ready":
+        result["problem"] = "Likes sync failed: " + info["phase"]
+    elif now - info["attempt"] > 26 * 3600:
+        result["problem"] = "Likes sync overdue"
+    elif info.get("omitted"):
+        result["problem"] = "YouTube omitted video IDs from likes sync"
+    if not ids and info.get("missing") == 0:
+        return result
+    state = load(folder / "likes.enc", now)
+    if not state:
+        result["problem"] = result["problem"] or "Likes cache unavailable"
+        return result
+    rows = state["rows"]
+    missing = [v for v, r in rows.items() if r.get("metadata_issue")]
+    result["rows"] = missing[offset : offset + 20]
+    result["total"] = len(missing)
+    for v in ids:
+        title = rows.get(v, {}).get("details", {}).get("title")
+        if title:
+            result["titles"][v] = title[:120]
+    return result
 
 
 def sync(folder, grant, now):
@@ -168,6 +237,7 @@ def sync(folder, grant, now):
     path.with_suffix(".tmp").unlink(missing_ok=True)
     phase = "ready"
     issue = None
+    counts = {}
     try:
         if path.exists() and path.stat().st_mtime <= now - 6 * DAY:
             path.unlink()
@@ -178,6 +248,12 @@ def sync(folder, grant, now):
         data = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
         check(len(data) <= 32 * 1024**2, "metadata size limit")
         atomic(path, seal(data, CONTEXT))
+        counts = {
+            "missing": sum(
+                bool(r.get("metadata_issue")) for r in result["rows"].values()
+            ),
+            "omitted": result["omitted"],
+        }
     except Exception as exc:  # noqa: BLE001
         issue = str(exc) if isinstance(exc, Failure) else type(exc).__name__
         phase = "retry"
@@ -186,7 +262,7 @@ def sync(folder, grant, now):
             phase = "reauthorize"
     atomic(
         folder / "likes.json",
-        json.dumps({"phase": phase, "issue": issue, "attempt": now}).encode(),
+        json.dumps({"phase": phase, "issue": issue, "attempt": now, **counts}).encode(),
     )
 
 
@@ -224,7 +300,7 @@ def project(folder, req, stamp):
     coverage.update(
         as_of=stamp(state["as_of"]),
         stale=now - state["as_of"] > 26 * 3600,
-        possibly_capped=state["reported"] >= 5000,
+        possibly_capped=state.get("possibly_capped", state["reported"] >= 5000),
         omitted=state["omitted"],
     )
     if view == "likes_status":
@@ -244,6 +320,7 @@ def project(folder, req, stamp):
     matched = 0
     for row in rows.values():
         item = row.copy()
+        item.pop("metadata_issue", None)
         details = item.pop("details", None)
         item["metadata_available"] = details is not None
         if details:
@@ -282,6 +359,7 @@ def project(folder, req, stamp):
 
 def main():
     os.umask(0o077)
+    fingerprints()
     folder = Path(os.environ["STATE_DIRECTORY"]) / "likes"
     folder.mkdir(mode=0o750, exist_ok=True)
     os.chmod(folder, 0o750)

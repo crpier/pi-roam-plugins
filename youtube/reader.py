@@ -11,6 +11,8 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from exclusions import filter_catalog, fingerprints, ignored
+
 ZONE = ZoneInfo(os.environ.get("YOUTUBE_ZONE", "UTC"))
 
 
@@ -28,6 +30,10 @@ def instant(s):
 
 
 def query(db, req):
+    if fingerprints():
+        # Filter before grouping, counting, sorting and pagination, including
+        # old history databases predating an exclusion policy.
+        db.create_function("kept", 1, lambda vid: not ignored(vid))
     view = req["view"]
     allowed = {
         "status": set(),
@@ -62,11 +68,12 @@ def query(db, req):
         "rows": [],
         "next": None,
     }
+    events = "(SELECT * FROM events WHERE kept(video))" if fingerprints() else "events"
     if view == "status":
         result["rows"] = [
             dict(
                 db.execute(
-                    "SELECT count(*) AS video_events,count(DISTINCT video) AS distinct_videos,(SELECT count(*) FROM exports) AS imports FROM events"
+                    f"SELECT count(*) AS video_events,count(DISTINCT video) AS distinct_videos,(SELECT count(*) FROM exports) AS imports FROM {events}"
                 ).fetchone()
             )
         ]
@@ -77,9 +84,9 @@ def query(db, req):
     if view == "exports":
         sql = "SELECT lo,hi,completed,retained,skipped FROM exports ORDER BY id DESC"
     elif view == "channels":
-        sql = "SELECT channel,count(*) AS events,count(DISTINCT video) AS videos FROM events WHERE channel IS NOT NULL GROUP BY channel ORDER BY events DESC,channel"
+        sql = f"SELECT channel,count(*) AS events,count(DISTINCT video) AS videos FROM {events} WHERE channel IS NOT NULL GROUP BY channel ORDER BY events DESC,channel"
     else:
-        sql = "SELECT at_ms,video,title,channel,kind FROM events "
+        sql = f"SELECT at_ms,video,title,channel,kind FROM {events} "
         if view == "timeline":
             lo, hi = instant(req["start"]), instant(req["end"])
             if not 0 < hi - lo <= 31 * 86400000:
@@ -162,7 +169,7 @@ def catalog_query(db, req):
         if view != "catalog":
             result["error"] = "No published catalog snapshot yet"
         return result
-    snapshot = read_snapshot(db, latest["sha"])
+    snapshot = filter_catalog(read_snapshot(db, latest["sha"]))
     playlists = snapshot["playlists"]
     subscriptions = snapshot["subscriptions"]
     if view == "catalog":
@@ -221,6 +228,11 @@ def serve(path):
     if len(line) > 4096 or not line.endswith(b"\n"):
         raise ValueError
     req = json.loads(line)
+    fingerprints()
+    if req["view"] == "issues":
+        from likes import issues
+
+        return issues(path.parent / "likes", req)
     if req["view"] in ("likes_status", "likes", "video"):
         from likes import project
 
