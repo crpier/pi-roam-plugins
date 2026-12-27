@@ -28,7 +28,13 @@ export type Handlers = {
   playback?: (muted: boolean) => void;
   trace?: Trace;
   execute: (call: ToolCall, current: () => boolean) => Promise<unknown>;
-  caption: (role: "You" | "Pi", text: string) => void;
+  caption: (role: "You" | "Pi", text: string, key?: string) => void;
+  finishCaption?: (
+    role: "You" | "Pi",
+    status: "final" | "interrupted",
+    key?: string,
+    text?: string,
+  ) => void;
   error: (reason: string) => void;
   ready: () => void;
 };
@@ -97,6 +103,7 @@ export class Protocol {
     this.floor.input(vad);
     if (this.floor.turn === turn) return;
     this.handlers.interrupted?.();
+    this.handlers.finishCaption?.("Pi", "interrupted");
     // Realtime server VAD already cancels generation and clears WebRTC output.
     // A second response.cancel could race with the next response. Locally retire
     // old groups too, including completed tool batches still awaiting execution.
@@ -216,9 +223,18 @@ export class Protocol {
       if (
         e.type === "conversation.item.input_audio_transcription.completed" &&
         e.transcript
-      )
+      ) {
         this.handlers.spoken?.finish(key, e.transcript);
+        this.handlers.finishCaption?.("You", "final", key, e.transcript);
+      }
     }
+    if (e.type === "session.input_transcript.done")
+      this.handlers.finishCaption?.("You", "final");
+    if (
+      e.type === "session.output_transcript.done" ||
+      e.type === "response.output_audio_transcript.done"
+    )
+      this.handlers.finishCaption?.("Pi", "final");
     if (e.type === "input_audio_buffer.speech_started") this.interrupt(true);
     if (
       e.type === "input_audio_buffer.speech_stopped" ||
@@ -261,7 +277,11 @@ export class Protocol {
           Date.now(),
           e.response_id ? "output:" + e.response_id : undefined,
         );
-      this.handlers.caption(role, e.delta);
+      this.handlers.caption(
+        role,
+        e.delta,
+        !live && role === "You" && e.item_id ? "input:" + e.item_id : undefined,
+      );
       return;
     }
     const r = live ? (e.type === "response.event" ? e.event : undefined) : e;

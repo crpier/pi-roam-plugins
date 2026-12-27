@@ -1,8 +1,15 @@
-export type Line = { role: "You" | "Pi"; text: string; at: number };
+export type Line = {
+  role: "You" | "Pi";
+  status?: "final" | "partial" | "interrupted";
+  text: string;
+  at: number;
+};
 export type Task = { session: string; request: string; at: number };
 export type Transcript = {
   id: string;
   origin: string;
+  conversation?: string;
+  delivery?: { from: number; through: number };
   lines: Line[];
   tasks: Task[];
   revision: number;
@@ -22,9 +29,21 @@ export function parse(raw: string): Transcript {
     !["partial", "ended", "interrupted", "limit"].includes(t.state) ||
     !Array.isArray(t.lines) ||
     !Array.isArray(t.tasks) ||
+    (t.conversation !== undefined &&
+      (!t.origin ||
+        typeof t.conversation !== "string" ||
+        !/^[1-9][0-9]{0,19}$/.test(t.conversation))) ||
+    (t.delivery !== undefined &&
+      (!t.conversation ||
+        !time(t.delivery.from) ||
+        !time(t.delivery.through) ||
+        t.delivery.from > t.delivery.through ||
+        t.delivery.through > t.lines.length)) ||
     !t.lines.every(
       (l) =>
         ["You", "Pi"].includes(l.role) &&
+        (l.status === undefined ||
+          ["partial", "final", "interrupted"].includes(l.status)) &&
         typeof l.text === "string" &&
         time(l.at),
     ) ||
@@ -59,11 +78,14 @@ export function capture(
   origin: string,
   write: (snapshot: string) => Promise<boolean>,
   warn: () => void,
+  conversation?: string,
+  live = false,
 ) {
   const start = Date.now();
   const doc: Transcript = {
     id: `${start}:${trace}`,
     origin,
+    conversation,
     lines: [],
     tasks: [],
     revision: 0,
@@ -71,29 +93,49 @@ export function capture(
   };
   const elapsed = () => Math.max(0, Date.now() - start);
   let timer: ReturnType<typeof setTimeout> | undefined,
+    quiet: ReturnType<typeof setTimeout> | undefined,
     chain = Promise.resolve(),
     last = -10000,
-    units = 0;
+    units = 0,
+    delivered = 0,
+    sealed = 0;
+  // Never edit a native chat entry after acknowledgement. If ASR revises a
+  // partial already committed during a long wait, retain an explicit correction.
+  const keyed = new Map<string, number>();
   function flush() {
     clearTimeout(timer);
     timer = undefined;
     if (!doc.lines.length && !doc.tasks.length) return chain;
     doc.revision++;
-    const raw = JSON.stringify(doc);
+    const through = sealed;
+    const snapshot = structuredClone(doc);
     chain = chain.then(async () => {
+      if (conversation) snapshot.delivery = { from: delivered, through };
+      const raw = JSON.stringify(snapshot);
       for (let n = 0; n < 2; n++) {
         try {
-          if (await write(raw)) return;
+          if (await write(raw)) {
+            delivered = through;
+            return;
+          }
         } catch {}
       }
       warn();
     });
     return chain;
   }
+  function seal(status: NonNullable<Line["status"]>) {
+    clearTimeout(quiet);
+    while (sealed < doc.lines.length) {
+      const line = doc.lines[sealed++]!;
+      line.status ??= status;
+    }
+  }
   function room(n: number) {
     if (doc.state !== "partial") return false;
     if (units + n > 150000) {
       doc.state = "limit";
+      seal("partial");
       warn();
       void flush();
       return false;
@@ -103,18 +145,94 @@ export function capture(
   }
   function schedule() {
     timer ??= setTimeout(() => void flush(), 2000);
+    if (conversation) {
+      clearTimeout(quiet);
+      quiet = setTimeout(
+        () => {
+          seal(live ? "final" : "partial");
+          void flush();
+        },
+        live ? 1500 : 2400,
+      );
+    }
+  }
+  function finish(
+    role: Line["role"],
+    status: NonNullable<Line["status"]>,
+    key?: string,
+    final?: string,
+  ) {
+    if (!conversation || doc.state !== "partial") return;
+    let index = key
+      ? keyed.get(key)
+      : doc.lines.findLastIndex((l) => l.role === role && !l.status);
+    if (index !== undefined && index < sealed && key && final) {
+      const earlier = doc.lines[index]!;
+      if (earlier.status !== "partial" || earlier.text === final) return;
+      final = `Correction to caption ${index + 1}: ${final}`;
+      index = undefined;
+    }
+    if (index === undefined && final && key) {
+      if (!room(100)) return;
+      index = doc.lines.length;
+      keyed.set(key, index);
+      doc.lines.push({ role, text: "", at: elapsed() });
+    }
+    if (index === undefined || index < sealed) return;
+    const line = doc.lines[index];
+    if (!line || line.status) return;
+    if (final) {
+      if (
+        !room(
+          Math.max(
+            0,
+            JSON.stringify(final).length - JSON.stringify(line.text).length,
+          ),
+        )
+      )
+        return;
+      line.text = final;
+    }
+    line.status = status;
+    while (doc.lines[sealed]?.status) sealed++;
+    if (sealed === doc.lines.length) clearTimeout(quiet);
+    void flush();
   }
   return {
     flush,
-    snapshot: (): Transcript => structuredClone(doc),
-    caption(role: Line["role"], text: string) {
-      if (typeof text !== "string" || !text) return;
-      const at = elapsed(),
-        line = doc.lines.at(-1),
-        merge = line?.role === role && at - last < 1800;
-      if (!room(JSON.stringify(text).length - 2 + (merge ? 0 : 80))) return;
-      if (merge) line.text += text;
-      else doc.lines.push({ role, text, at });
+    finish,
+    checkpoint() {
+      if (doc.state === "partial" && sealed < doc.lines.length) {
+        seal("partial");
+        return flush();
+      }
+      return chain;
+    },
+    caption(role: Line["role"], text: string, key?: string) {
+      if (typeof text !== "string" || !text || doc.state !== "partial") return;
+      const at = elapsed();
+      if (
+        live &&
+        conversation &&
+        doc.lines.at(-1)?.role !== role &&
+        sealed < doc.lines.length
+      ) {
+        seal("final");
+        void flush();
+      }
+      const index = key ? keyed.get(key) : undefined;
+      if (index !== undefined && (index < sealed || doc.lines[index]?.status))
+        return;
+      const line = index === undefined ? doc.lines.at(-1) : doc.lines[index];
+      const merge =
+        index !== undefined ||
+        (!key && line?.role === role && !line.status && at - last < 1800);
+      if (!room(JSON.stringify(text).length - 2 + (merge ? 0 : 100))) return;
+      if (merge && line) line.text += text;
+      else {
+        if (key) keyed.set(key, doc.lines.length);
+        doc.lines.push({ role, text, at });
+      }
       last = at;
       schedule();
     },
@@ -126,6 +244,7 @@ export function capture(
     end(interrupted = false) {
       if (doc.state === "partial") {
         doc.state = interrupted ? "interrupted" : "ended";
+        seal(interrupted ? "interrupted" : "partial");
         return flush();
       }
       return chain;

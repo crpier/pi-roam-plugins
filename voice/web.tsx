@@ -55,8 +55,7 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
-import { CallReview } from "./history-view.tsx";
-import { capture, type Transcript } from "./history.ts";
+import { capture } from "./history.ts";
 import { Broker, History } from "./contract.ts";
 import { voice } from "./plugin.ts";
 import { roamFeed } from "./roam.ts";
@@ -70,11 +69,13 @@ import styles from "./voice.module.css";
 
 function FeedLink({
   trace,
+  callId,
   session,
   conversation,
   feed,
   watch,
 }: {
+  callId: string;
   watch?: () => void;
   trace?: Trace;
   session: SessionId;
@@ -136,7 +137,7 @@ function FeedLink({
     }
     feed.current = {
       history: (options) =>
-        run((ctx) => roamFeed(held, ctx, trace).history(options)),
+        run((ctx) => roamFeed(held, ctx, trace, callId).history(options)),
       submit: (...a) => run((ctx) => roamFeed(held, ctx).submit(...a)),
       stop: () =>
         run(async (ctx) => {
@@ -147,7 +148,7 @@ function FeedLink({
     return () => {
       feed.current = undefined;
     };
-  }, [session, conversation, held, feed, overlap, trace, hold.kind]);
+  }, [session, conversation, held, feed, overlap, trace, hold.kind, callId]);
   return null;
 }
 function Voice() {
@@ -174,7 +175,6 @@ function Panel() {
     archive = history.kind === "ready" ? history.held : undefined;
   const { overlap: saveCall } = useAction(archive);
   const [saveCalls] = usePageSlot(SaveCalls);
-  const [review, setReview] = useState<Transcript>();
   const spoken = useRef(new SpokenTail());
   const lastChat = useRef("");
   const sync = useRef<ReturnType<typeof followChat> | undefined>(undefined);
@@ -237,7 +237,7 @@ function Panel() {
     decision.current = undefined;
     ask("");
   }
-  function end(reason = "", offerReview = true) {
+  function end(reason = "") {
     if (reason)
       diagnostics.current?.trace("call.failure", {
         reason: reason.includes("timed out")
@@ -246,30 +246,8 @@ function Panel() {
             ? "network"
             : "error",
       });
-    const record = transcript.current;
-    if (record) {
-      const saved = record.end(!!reason);
-      if (offerReview) {
-        const doc = record.snapshot();
-        const log = diagnostics.current;
-        if (
-          doc.origin &&
-          doc.lines.some((l) => l.role === "You" && l.text.trim())
-        ) {
-          void saved.then(() => {
-            if (
-              !log ||
-              diagnostics.current !== log ||
-              call.current ||
-              retryOrigin.current?.session !== doc.origin
-            )
-              return;
-            setReview(doc);
-            show(true);
-          });
-        }
-      }
-    }
+    void transcript.current?.end(!!reason);
+    if (!reason) show(false);
     transcript.current = undefined;
     diagnostics.current?.end(reason ? "error" : "hangup");
     answer(false);
@@ -291,10 +269,9 @@ function Panel() {
   // call, confirmation, retry target or caption preview into another session.
   useLayoutEffect(() => {
     if (retryOrigin.current && retryOrigin.current.session !== thread?.id) {
-      if (call.current) end("", false);
+      if (call.current) end();
       retryOrigin.current = undefined;
       diagnostics.current = undefined;
-      setReview(undefined);
       setLines([]);
       setError("");
       show(false);
@@ -430,7 +407,7 @@ function Panel() {
       setError("Open this call’s original conversation to insert the draft.");
       return;
     }
-    end("", false);
+    end();
     show(false);
   }
   function begin(where?: Origin) {
@@ -468,6 +445,8 @@ function Panel() {
                 show(true);
               }
             },
+            where.conversation,
+            options.engine === "live",
           )
         : undefined;
     transcript.current = record;
@@ -479,7 +458,6 @@ function Panel() {
       autoSend: Number(handsFree),
       announcements: Number(updates),
     });
-    setReview(undefined);
     const tail = (spoken.current = new SpokenTail());
     setPhase("connecting");
     show(saveCalls && !archive);
@@ -557,6 +535,7 @@ function Panel() {
           },
           execute: async (tool, current) => {
             try {
+              if (tool.name === "send_request") await record?.checkpoint();
               const result = await c.execute(tool, current);
               if (tool.name === "send_request") notify();
               return result;
@@ -571,13 +550,15 @@ function Panel() {
           },
           spoken: tail,
           resumed: () => sync.current?.notify(),
-          caption: (role, text) => {
+          finishCaption: record?.finish,
+          caption: (role, text, key) => {
             if (control.current === c) {
-              record?.caption(role, text);
+              record?.caption(role, text, key);
               append(role, text);
             }
           },
           replacing: () => {
+            void record?.checkpoint();
             answer(false);
             append(
               "Thread",
@@ -606,6 +587,7 @@ function Panel() {
       {on && origin && (
         <FeedLink
           key={callId}
+          callId={callId}
           trace={diagnostics.current?.trace}
           session={origin.session}
           conversation={origin.conversation}
@@ -664,30 +646,13 @@ function Panel() {
             )}
             {notSaved && (
               <small role="alert">
-                Transcript may be incomplete or unavailable.
+                Some captions may be missing from chat or Call history.
               </small>
             )}
             {on && transcript.current && !notSaved && (
-              <small>Saving captions to this Pi</small>
+              <small>Saving both speakers in this chat and Call history</small>
             )}
-            {!on && review && (
-              <>
-                <details key={review.id}>
-                  <summary>Review notes for the starting session</summary>
-                  <CallReview doc={review} />
-                </details>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReview(undefined);
-                    show(false);
-                  }}
-                >
-                  Done
-                </button>
-              </>
-            )}
-            {!review && lines.length > 0 && (
+            {lines.length > 0 && (
               <div ref={captions} className={styles.captions}>
                 {lines.map((l, i) => (
                   <p key={i}>
@@ -702,8 +667,7 @@ function Panel() {
                   Continue in chat
                 </button>
                 <small>
-                  Ends the call and adds recent captions to your draft. Nothing
-                  is sent.
+                  Ends the call and adds a draft without starting an agent turn.
                 </small>
               </>
             )}

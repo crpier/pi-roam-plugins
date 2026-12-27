@@ -1,5 +1,10 @@
+import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { dialogue } from "./dialogue.ts";
 import {
   PersonId,
+  sessionOf,
+  type WorkspaceId,
   lt,
   query,
   str,
@@ -70,7 +75,11 @@ export function serveHistory(host: FacetHost<PiRoamPrincipal>) {
                 const prior = parse(old.body);
                 if (prior.revision >= next.revision)
                   return old.body === cmd.snapshot ? "ok" : "no";
-                if (prior.state !== "partial" || prior.origin !== next.origin)
+                if (
+                  prior.state !== "partial" ||
+                  prior.origin !== next.origin ||
+                  prior.conversation !== next.conversation
+                )
                   return "no";
               }
               tx.put(calls, { key, body: cmd.snapshot });
@@ -101,7 +110,34 @@ export function serveHistory(host: FacetHost<PiRoamPrincipal>) {
           ctx,
         );
       return {
-        save: async (input, ctx) => (await run("save", input, ctx)) === "ok",
+        save: async (input, ctx) => {
+          if ((await run("save", input, ctx)) !== "ok") return false;
+          const doc = parse(input.snapshot);
+          if (!doc.conversation || !doc.delivery) return true;
+          const workspace = doc.origin as WorkspaceId;
+          const { from, through } = doc.delivery;
+          if (from === through) return true;
+          if (!(await ownerOnly(workspace, ctx))) return false;
+          const chat = await ctx.get(AgentConversation, {
+            session: sessionOf(workspace),
+            conversation: doc.conversation as ConversationKey,
+          });
+          if (!chat.submit) return false;
+          for (let i = from; i < through; i++) {
+            const line = doc.lines[i]!;
+            if (!line.text.trim()) continue;
+            await chat.submit(
+              {
+                parts: [dialogue(doc.id.slice(14), i, line)],
+                to: "people",
+                whenBusy: "followUp",
+                requestId: `voice:${doc.id}:${i}`,
+              },
+              ctx,
+            );
+          }
+          return true;
+        },
         read: (input, ctx) => run("read", input, ctx),
         find: (input, ctx) => run("find", input, ctx),
         remove: async (input, ctx) =>

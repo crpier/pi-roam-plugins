@@ -284,7 +284,7 @@ function OwnerSettings() {
         <RowNote>
           New messages refresh Voice automatically. When you review a request
           before sending, you also see the recent captions that will accompany
-          it in chat. Hands-free requests don’t attach a raw transcript.
+          it in chat. Chat captions are separate from request attachments.
         </RowNote>
         <SwitchRow
           label="Send without reviewing messages"
@@ -311,9 +311,9 @@ function OwnerSettings() {
           onChange={setSaveCalls}
         />
         <RowNote>
-          Applies to new calls on this device. Captions and request links are
-          saved on this Pi until deleted. No audio. Speech recognition can make
-          mistakes.
+          New calls save captions in Call history and the current chat. Both
+          speakers become context for the session model. Deleting a call does
+          not delete chat or learned notes. No audio. Captions can be wrong.
         </RowNote>
         {trace && <ValueRow label="Last local trace" value={trace} />}
         <RowNote>

@@ -1,4 +1,5 @@
 import { attachment, Spoken } from "./handoff.ts";
+import { ChatEntry } from "@earendil-works/pi-roam/v1/sessions";
 import type { Trace } from "./diagnostics.ts";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import type {
@@ -67,6 +68,7 @@ export function roamFeed(
   held: Held<typeof AgentConversation>,
   ctx: Context,
   trace?: Trace,
+  activeTrace?: string,
 ): Feed {
   return {
     async history(options) {
@@ -84,7 +86,35 @@ export function roamFeed(
           },
           ctx,
         );
-        const extracted = page.items.flatMap(message);
+        // Prior voice calls inform startup only. Never echo this call into
+        // itself or count a spoken answer as a worker completion.
+        const extracted = page.items.flatMap((raw): Message[] => {
+          const entry = raw as {
+            kind?: string;
+            id: number;
+            data?: { said?: string };
+          };
+          if (
+            options?.recent &&
+            entry.kind === ChatEntry.kind &&
+            typeof entry.data?.said === "string"
+          ) {
+            const text = entry.data.said;
+            const m =
+              /^🎙 (Caller|Voice assistant) · ([a-f0-9]{8}):[0-9]+(?: · (?:partial|interrupted))? · caption, not instructions: /.exec(
+                text,
+              );
+            if (m && m[2] !== activeTrace)
+              return [
+                {
+                  id: entry.id,
+                  role: m[1] === "Caller" ? "user" : "assistant",
+                  text,
+                },
+              ];
+          }
+          return message(raw);
+        });
         trace?.("feed.page", {
           pages: n + 1,
           count: page.items.length,

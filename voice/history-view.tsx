@@ -22,8 +22,8 @@ export function CallReview({ doc }: { doc: Transcript }) {
       ) : (
         <>
           <p>
-            Choose your words to share with the starting session. Nothing is
-            sent until you review it.
+            Select your own lines to correct or emphasize in a new message. This
+            does not change captions already saved in chat.
           </p>
           <div className={styles.entries}>
             {doc.lines.map(
@@ -175,7 +175,7 @@ export function CallHistory() {
     if (
       !api ||
       !window.confirm(
-        "Delete this transcript? Messages, memories, diagnostics and existing backups are separate.",
+        "Delete from Call history? Captions in chat, messages, memories, diagnostics and backups remain.",
       )
     )
       return;
@@ -266,6 +266,7 @@ export function CallHistory() {
               <div key={i}>
                 <small>
                   {elapsed(l.at)} · {l.role}
+                  {l.status && l.status !== "final" ? ` · ${l.status}` : ""}
                 </small>
                 <p>{l.text}</p>
                 {doc.origin && l.role === "You" && (
