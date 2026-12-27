@@ -8,8 +8,6 @@ import {
   Tuning,
   useVoiceDevices,
   SaveCalls,
-  SyncChat,
-  ShareSpeech,
   KeyReady,
   Preferences,
   openVoiceSettings,
@@ -57,7 +55,8 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
-import { capture } from "./history.ts";
+import { CallReview } from "./history-view.tsx";
+import { capture, type Transcript } from "./history.ts";
 import { Broker, History } from "./contract.ts";
 import { voice } from "./plugin.ts";
 import { roamFeed } from "./roam.ts";
@@ -159,7 +158,6 @@ function Panel() {
   useVoiceDevices();
   const [tuning] = usePageSlot(Tuning);
   const activity = useSyncExternalStore(subscribeActivity, getActivity);
-  const [watched, watch] = useState(false);
   const scheduler = useRef<ReturnType<typeof notifications> | undefined>(
     undefined,
   );
@@ -176,13 +174,7 @@ function Panel() {
     archive = history.kind === "ready" ? history.held : undefined;
   const { overlap: saveCall } = useAction(archive);
   const [saveCalls] = usePageSlot(SaveCalls);
-  const [share, setShare] = usePageSlot(ShareSpeech);
-  const shareRef = useRef(share);
-  useLayoutEffect(() => {
-    shareRef.current = share;
-  }, [share]);
-  const [syncChat] = usePageSlot(SyncChat);
-  const [bridging, setBridging] = useState(false);
+  const [review, setReview] = useState<Transcript>();
   const spoken = useRef(new SpokenTail());
   const lastChat = useRef("");
   const sync = useRef<ReturnType<typeof followChat> | undefined>(undefined);
@@ -245,7 +237,7 @@ function Panel() {
     decision.current = undefined;
     ask("");
   }
-  function end(reason = "") {
+  function end(reason = "", offerReview = true) {
     if (reason)
       diagnostics.current?.trace("call.failure", {
         reason: reason.includes("timed out")
@@ -254,7 +246,30 @@ function Panel() {
             ? "network"
             : "error",
       });
-    void transcript.current?.end(!!reason);
+    const record = transcript.current;
+    if (record) {
+      const saved = record.end(!!reason);
+      if (offerReview) {
+        const doc = record.snapshot();
+        const log = diagnostics.current;
+        if (
+          doc.origin &&
+          doc.lines.some((l) => l.role === "You" && l.text.trim())
+        ) {
+          void saved.then(() => {
+            if (
+              !log ||
+              diagnostics.current !== log ||
+              call.current ||
+              retryOrigin.current?.session !== doc.origin
+            )
+              return;
+            setReview(doc);
+            show(true);
+          });
+        }
+      }
+    }
     transcript.current = undefined;
     diagnostics.current?.end(reason ? "error" : "hangup");
     answer(false);
@@ -268,7 +283,6 @@ function Panel() {
     call.current = undefined;
     setPhase("off");
     mute(false);
-    watch(false);
     setOrigin(undefined);
     setError(reason);
     if (reason) show(true);
@@ -277,9 +291,10 @@ function Panel() {
   // call, confirmation, retry target or caption preview into another session.
   useLayoutEffect(() => {
     if (retryOrigin.current && retryOrigin.current.session !== thread?.id) {
-      if (call.current) end();
+      if (call.current) end("", false);
       retryOrigin.current = undefined;
       diagnostics.current = undefined;
+      setReview(undefined);
       setLines([]);
       setError("");
       show(false);
@@ -383,7 +398,7 @@ function Panel() {
   }
   useEffect(() => {
     const c = control.current;
-    if (phase !== "live" || !bridging || !c || !origin) return;
+    if (phase !== "live" || !c || !origin) return;
     const watcher = followChat(
       () => c.startup(),
       (value) => {
@@ -400,7 +415,7 @@ function Panel() {
       watcher.close();
       if (sync.current === watcher) sync.current = undefined;
     };
-  }, [phase, bridging, origin]);
+  }, [phase, origin]);
   async function continueInChat() {
     const c = control.current;
     if (!c || !origin || decision.current) return;
@@ -415,7 +430,7 @@ function Panel() {
       setError("Open this call’s original conversation to insert the draft.");
       return;
     }
-    end();
+    end("", false);
     show(false);
   }
   function begin(where?: Origin) {
@@ -464,7 +479,7 @@ function Panel() {
       autoSend: Number(handsFree),
       announcements: Number(updates),
     });
-    setBridging(syncChat);
+    setReview(undefined);
     const tail = (spoken.current = new SpokenTail());
     setPhase("connecting");
     show(saveCalls && !archive);
@@ -474,12 +489,11 @@ function Panel() {
       trace: log.trace,
       handoff: () => {
         const part = tail.take(where);
-        return shareRef.current && record ? part : undefined;
+        return !handsFree && record ? part : undefined;
       },
       task: (session, request) => {
         if (control.current !== c) return;
         record?.task(session, request);
-        watch(true);
       },
       thread: () =>
         latest.current.thread?.id === where.session
@@ -596,7 +610,7 @@ function Panel() {
           session={origin.session}
           conversation={origin.conversation}
           feed={feed}
-          watch={bridging || (updates && watched) ? onChat : undefined}
+          watch={onChat}
         />
       )}
       {on &&
@@ -656,22 +670,24 @@ function Panel() {
             {on && transcript.current && !notSaved && (
               <small>Saving captions to this Pi</small>
             )}
-            {on && transcript.current && !question && (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={share}
-                  onChange={(e) => setShare(e.target.checked)}
-                />{" "}
-                Attach captions to voice requests
-              </label>
+            {!on && review && (
+              <>
+                <details key={review.id}>
+                  <summary>Review notes for the starting session</summary>
+                  <CallReview doc={review} />
+                </details>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReview(undefined);
+                    show(false);
+                  }}
+                >
+                  Done
+                </button>
+              </>
             )}
-            {on && transcript.current && share && (
-              <small>
-                Up to six recent lines stay in chat even if you delete the call.
-              </small>
-            )}
-            {lines.length > 0 && (
+            {!review && lines.length > 0 && (
               <div ref={captions} className={styles.captions}>
                 {lines.map((l, i) => (
                   <p key={i}>

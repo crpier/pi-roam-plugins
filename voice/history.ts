@@ -106,6 +106,7 @@ export function capture(
   }
   return {
     flush,
+    snapshot: (): Transcript => structuredClone(doc),
     caption(role: Line["role"], text: string) {
       if (typeof text !== "string" || !text) return;
       const at = elapsed(),

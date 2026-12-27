@@ -66,14 +66,6 @@ export const SaveCalls = web.pageSlot<boolean>("save-calls", {
   initial: true,
   stored: { version: 1, schema: bool() },
 });
-export const ShareSpeech = web.pageSlot<boolean>("share-speech", {
-  initial: false,
-  stored: { version: 1, schema: bool() },
-});
-export const SyncChat = web.pageSlot<boolean>("sync-chat", {
-  initial: true,
-  stored: { version: 1, schema: bool() },
-});
 export const LastTrace = web.pageSlot<string>("last-trace", { initial: "" });
 export const KeyReady = web.pageSlot<boolean>("key-ready", { initial: false });
 export const Preferences = web.pageSlot<
@@ -129,8 +121,6 @@ function OwnerSettings() {
   const api = held?.plain;
   const { run, overlap, pending } = useAction(held);
   const [configured, configure] = usePageSlot(KeyReady);
-  const [share, setShare] = usePageSlot(ShareSpeech);
-  const [syncChat, setSyncChat] = usePageSlot(SyncChat);
   const [saveCalls, setSaveCalls] = usePageSlot(SaveCalls);
   const [trace] = usePageSlot(LastTrace);
   const [prefs, set] = usePageSlot(Preferences);
@@ -291,24 +281,10 @@ function OwnerSettings() {
           OpenAI at startup and reconnection. You can ask for more from this
           conversation. API charges apply. Leaving the session ends the call.
         </RowNote>
-        <SwitchRow
-          label="Update Voice when chat changes"
-          checked={syncChat}
-          onChange={setSyncChat}
-        />
         <RowNote>
-          During a call, new messages refresh OpenAI’s recent chat context
-          without asking for a reply.
-        </RowNote>
-        <SwitchRow
-          label="Attach captions to voice requests"
-          checked={share}
-          onChange={setShare}
-        />
-        <RowNote>
-          With transcript saving on, include up to six recent lines from both
-          speakers. They stay in chat even if you delete the call. Turn off
-          hands-free sending below to review first.
+          New messages refresh Voice automatically. When you review a request
+          before sending, you also see the recent captions that will accompany
+          it in chat. Hands-free requests don’t attach a raw transcript.
         </RowNote>
         <SwitchRow
           label="Send without reviewing messages"
