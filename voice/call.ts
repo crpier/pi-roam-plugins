@@ -10,7 +10,7 @@ type Broker = (
 export function startCall(
   options: Options,
   broker: Broker,
-  h: Handlers & { replacing?(): void; ended?(): void },
+  h: Handlers & { resumed?(): void; replacing?(): void; ended?(): void },
 ) {
   let stopped = false,
     muted = false,
@@ -26,6 +26,7 @@ export function startCall(
     resumed() {
       reconnecting = false;
       h.trace?.("rtc.resumed");
+      h.resumed?.();
       setActivity("listening");
     },
     replace() {
@@ -95,6 +96,11 @@ export function startCall(
     mute(on: boolean) {
       muted = on;
       connection?.mute(on);
+    },
+    refresh(context: string) {
+      return (
+        !stopped && !reconnecting && !!connection?.refresh(context, replaced)
+      );
     },
     announce(title: string, text: string) {
       return !stopped && !reconnecting && !!connection?.announce(title, text);
@@ -281,6 +287,11 @@ function transport(
       mic?.getAudioTracks().forEach((t) => {
         t.enabled = !on;
       });
+    },
+    refresh(context: string, recovered: boolean) {
+      if (!ready || closed || channel.readyState !== "open") return false;
+      protocol.refresh(context, recovered);
+      return true;
     },
     announce(title: string, text: string) {
       return (

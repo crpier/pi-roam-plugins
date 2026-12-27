@@ -73,6 +73,7 @@ const categories = [
   "declined",
   "session.update",
   "session.commentary.append",
+  "session.thinking.append",
   "response.item.create",
   "conversation.item.create",
   "response.create",

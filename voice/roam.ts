@@ -1,3 +1,4 @@
+import { attachment, Spoken } from "./handoff.ts";
 import type { Trace } from "./diagnostics.ts";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import type {
@@ -11,7 +12,16 @@ import type { Feed, Message } from "./dispatcher.ts";
 export function message(raw: unknown): Message[] {
   const entry = raw as {
     id: number;
-    data?: { chat?: unknown; author?: { kind?: string } };
+    data?: {
+      mentions?: {
+        type: string;
+        at: number;
+        end: number;
+        subject?: { request?: string } | null;
+      }[];
+      chat?: unknown;
+      author?: { kind?: string };
+    };
     model?: [{ role: string; stopReason?: string; content: unknown }];
   } | null;
   const m = entry?.model?.[0];
@@ -31,8 +41,20 @@ export function message(raw: unknown): Message[] {
       said?.type === "text" &&
       typeof said.text === "string" &&
       parts[0]?.text?.startsWith("<sender")
-    )
-      return [{ id: entry.id, role: "user", text: said.text }];
+    ) {
+      // Keep the correlation marker internal for chip-backed requests. Never
+      // re-export the mention expansion or its captions as the caller's words.
+      const first = entry.data.mentions?.[0];
+      const request = first?.subject?.request;
+      const text =
+        first?.type === Spoken.name &&
+        first.at === 0 &&
+        request &&
+        /^[a-f0-9-]{36}$/.test(request)
+          ? `[Voice request ${request}] ${said.text.slice(first.end).trimStart()}`
+          : said.text;
+      return [{ id: entry.id, role: "user", text }];
+    }
   }
   if (m.role !== "assistant" || m.stopReason !== "stop") return [];
   const text = parts
@@ -83,12 +105,17 @@ export function roamFeed(
       }
       return messages;
     },
-    async submit(text, delivery, requestId) {
+    async submit(text, delivery, requestId, excerpt) {
       const sender = held.can.send;
       if (!sender) throw Error("Send access required");
       await sender.submit(
         {
-          parts: [text],
+          parts: excerpt
+            ? [
+                attachment({ ...excerpt, request: requestId }),
+                " " + text.replace(/^\[Voice request [a-f0-9-]{36}\] /, ""),
+              ]
+            : [text],
           to: "agent",
           whenBusy: delivery === "queue" ? "followUp" : "steer",
           requestId,

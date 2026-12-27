@@ -1,3 +1,4 @@
+import { describe, type Excerpt } from "./handoff.ts";
 import { batch } from "./announcements.ts";
 import { tools } from "./openai.ts";
 import { readTools } from "./context.ts";
@@ -11,6 +12,7 @@ export type Host = {
   confirm(prompt: string): Promise<boolean>;
   log(line: string): void;
   trace?: Trace;
+  handoff?(): Excerpt | undefined;
   task?(session: string, request: string): void;
 };
 // One scope per call. Check it again after every deferred confirmation or feed acquisition.
@@ -23,10 +25,11 @@ export class Control {
     this.host = host;
     this.dispatcher = new Dispatcher(() => this.target(), {
       history: async (options) => (await this.channel()).history(options),
-      submit: async (...a) => {
+      submit: async (text, delivery, id, excerpt, current) => {
         const channel = await this.channel();
-        host.task?.(this.target().id, a[2]);
-        await channel.submit(...a);
+        if (current && !current()) throw Error("Stale turn");
+        host.task?.(this.target().id, id);
+        await channel.submit(text, delivery, id, excerpt);
       },
     });
   }
@@ -47,7 +50,7 @@ export class Control {
   startup() {
     return this.dispatcher.startup();
   }
-  async execute(call: ToolCall) {
+  async execute(call: ToolCall, current = () => true) {
     const t = this.target();
     const a = JSON.parse(call.arguments || "{}");
     // Reject obsolete targeting arguments rather than redirecting a write here.
@@ -113,6 +116,7 @@ export class Control {
           return { cancelled: true };
         const channel = await this.channel();
         this.target();
+        if (!current()) return { cancelled: true };
         await channel.stop();
         h.log("Stop requested · " + t.title);
         return { requested: t.title };
@@ -121,18 +125,29 @@ export class Control {
         if (a.delivery === undefined) a.delivery = "steer";
         if (
           typeof a.text !== "string" ||
+          !a.text.trim() ||
+          !call.call_id?.trim() ||
           a.text.length > 6000 ||
           !["steer", "queue"].includes(a.delivery)
         )
           throw Error("Invalid request");
-        if (
-          !(await h.confirm(
-            `${a.delivery === "queue" ? "Queue for" : "Send to"} ${t.title}:\n${a.text}`,
-          ))
-        )
-          return { cancelled: true };
-        this.target();
-        await d.send(a.text, a.delivery, call.call_id);
+        const sent = await d.send(
+          a.text,
+          a.delivery,
+          call.call_id,
+          async () => {
+            if (!current()) return;
+            const excerpt = h.handoff?.();
+            const detail = excerpt
+              ? `\n\nVoice context (saved in chat)\n${describe(excerpt)}`
+              : "";
+            const approved = await h.confirm(
+              `${a.delivery === "queue" ? "Queue for" : "Send to"} ${t.title}:\n${a.text}${detail}`,
+            );
+            if (approved) return { excerpt, current };
+          },
+        );
+        if (!sent) return { cancelled: true };
         h.log(`Sent · ${t.title}`);
         return { sent: t.title, delivery: a.delivery };
       }

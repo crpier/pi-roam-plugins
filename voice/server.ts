@@ -110,6 +110,7 @@ export default defineFacet((host) => {
             return false;
           }
         },
+        privateSession: ({ workspace }, ctx) => ownerOnly(workspace, ctx),
         configured: (_, ctx) =>
           serial(async () => {
             const row = await read(ctx);

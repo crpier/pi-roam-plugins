@@ -1,6 +1,7 @@
+import type { SpokenTail } from "./handoff.ts";
 import type { Trace } from "./diagnostics.ts";
 import { Conversation } from "./conversation.ts";
-import type { Engine } from "./openai.ts";
+import { refreshEvents, type Engine } from "./openai.ts";
 export type ToolCall = { call_id: string; name: string; arguments: string };
 type Item = ToolCall & { type: string };
 type Event = {
@@ -10,11 +11,14 @@ type Event = {
   response_id?: string;
   response?: { id: string; status?: string; output?: Item[] };
   delta?: string;
+  item_id?: string;
+  transcript?: string;
   delegation_id?: string;
   delegation?: { id?: string };
   error?: { code?: string };
 };
 export type Handlers = {
+  spoken?: SpokenTail;
   tuning?: {
     sensitivity: "low" | "normal" | "high";
     pause: "short" | "normal" | "long";
@@ -23,7 +27,7 @@ export type Handlers = {
   interrupted?(): void;
   playback?: (muted: boolean) => void;
   trace?: Trace;
-  execute: (call: ToolCall) => Promise<unknown>;
+  execute: (call: ToolCall, current: () => boolean) => Promise<unknown>;
   caption: (role: "You" | "Pi", text: string) => void;
   error: (reason: string) => void;
   ready: () => void;
@@ -96,9 +100,15 @@ export class Protocol {
     // Realtime server VAD already cancels generation and clears WebRTC output.
     // A second response.cancel could race with the next response. Locally retire
     // old groups too, including completed tool batches still awaiting execution.
-    if (this.playingId) this.abandoned.add(this.playingId);
+    if (this.playingId) {
+      this.abandoned.add(this.playingId);
+      this.handlers.spoken?.discard("output:" + this.playingId);
+    }
     this.playingId = undefined;
-    for (const id of this.groups.keys()) this.abandoned.add(id);
+    for (const id of this.groups.keys()) {
+      this.abandoned.add(id);
+      this.handlers.spoken?.discard("output:" + id);
+    }
     for (const id of [...this.delegations, ...this.routes.keys()])
       this.cancelled.add(id);
     this.groups.clear();
@@ -196,6 +206,19 @@ export class Protocol {
       );
       return;
     }
+    if (!live && e.item_id) {
+      const key = "input:" + e.item_id;
+      if (
+        e.type === "input_audio_buffer.speech_started" ||
+        e.type === "input_audio_buffer.committed"
+      )
+        this.handlers.spoken?.reserve(key);
+      if (
+        e.type === "conversation.item.input_audio_transcription.completed" &&
+        e.transcript
+      )
+        this.handlers.spoken?.finish(key, e.transcript);
+    }
     if (e.type === "input_audio_buffer.speech_started") this.interrupt(true);
     if (
       e.type === "input_audio_buffer.speech_stopped" ||
@@ -230,7 +253,15 @@ export class Protocol {
         trace?.(speaker);
       this.lastSpeaker = speaker;
       this.lastSpeech = Date.now();
-      this.handlers.caption(e.type.includes("input") ? "You" : "Pi", e.delta);
+      const role = e.type.includes("input") ? "You" : "Pi";
+      if (live || role === "Pi" || !e.item_id)
+        this.handlers.spoken?.append(
+          role,
+          e.delta,
+          Date.now(),
+          e.response_id ? "output:" + e.response_id : undefined,
+        );
+      this.handlers.caption(role, e.delta);
       return;
     }
     const r = live ? (e.type === "response.event" ? e.event : undefined) : e;
@@ -307,6 +338,7 @@ export class Protocol {
         ? r.type !== "response.completed"
         : r.response?.status !== "completed"
     ) {
+      this.handlers.spoken?.discard("output:" + group);
       if (delegation) {
         this.delegations.delete(delegation);
         this.updateWork();
@@ -348,7 +380,7 @@ export class Protocol {
           this.called.add(call.call_id);
           let result: unknown;
           try {
-            result = await this.handlers.execute(call);
+            result = await this.handlers.execute(call, () => !stale());
             const status = result as
               { error?: unknown; cancelled?: boolean } | undefined;
             trace?.("tool.result", {
@@ -403,6 +435,11 @@ export class Protocol {
   }
   settled() {
     return this.chain;
+  }
+  refresh(context: string, recovered: boolean) {
+    if (this.stopped) return;
+    for (const event of refreshEvents(this.engine, { context, recovered }))
+      this.emit(event);
   }
   announce(title: string, text: string) {
     if (!this.floor.canAnnounce() || this.pending || this.groups.size)

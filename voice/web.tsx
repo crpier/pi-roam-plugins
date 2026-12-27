@@ -1,9 +1,15 @@
+import { mentionType } from "@earendil-works/pi-roam/v1/web/mentions";
+import { Spoken, SpokenTail, type Origin } from "./handoff.ts";
+import { VoiceLook } from "./look.tsx";
+import { followChat } from "./sync.ts";
 import { diagnosticSession, type Trace } from "./diagnostics.ts";
 import {
   LastTrace,
   Tuning,
   useVoiceDevices,
   SaveCalls,
+  SyncChat,
+  ShareSpeech,
   KeyReady,
   Preferences,
   openVoiceSettings,
@@ -37,7 +43,13 @@ import {
 
 import { useRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { VoiceButton, bind, unbind, useHasComposer } from "./composer.tsx";
+import {
+  VoiceButton,
+  insertDraft,
+  bind,
+  unbind,
+  useHasComposer,
+} from "./composer.tsx";
 import {
   useSyncExternalStore,
   useState,
@@ -56,7 +68,7 @@ import { getActivity, subscribeActivity } from "./conversation.ts";
 import { notifications } from "./announcements.ts";
 import { onEntry } from "./subscriptions.ts";
 import styles from "./voice.module.css";
-type Origin = { session: SessionId; conversation: ConversationKey };
+
 function FeedLink({
   trace,
   session,
@@ -164,6 +176,20 @@ function Panel() {
     archive = history.kind === "ready" ? history.held : undefined;
   const { overlap: saveCall } = useAction(archive);
   const [saveCalls] = usePageSlot(SaveCalls);
+  const [share, setShare] = usePageSlot(ShareSpeech);
+  const shareRef = useRef(share);
+  useLayoutEffect(() => {
+    shareRef.current = share;
+  }, [share]);
+  const [syncChat] = usePageSlot(SyncChat);
+  const [bridging, setBridging] = useState(false);
+  const spoken = useRef(new SpokenTail());
+  const lastChat = useRef("");
+  const sync = useRef<ReturnType<typeof followChat> | undefined>(undefined);
+  const [onChat] = useState(() => () => {
+    sync.current?.notify();
+    notify();
+  });
   const transcript = useRef<ReturnType<typeof capture> | undefined>(undefined);
   const [notSaved, setNotSaved] = useState(false);
   const [configured, configure] = usePageSlot(KeyReady);
@@ -232,6 +258,10 @@ function Panel() {
     transcript.current = undefined;
     diagnostics.current?.end(reason ? "error" : "hangup");
     answer(false);
+    sync.current?.close();
+    sync.current = undefined;
+    lastChat.current = "";
+    spoken.current = new SpokenTail();
     control.current?.close();
     control.current = undefined;
     call.current?.close();
@@ -341,6 +371,53 @@ function Panel() {
       muted ? "muted" : phase,
     );
   });
+  async function stillPrivate(c: Control, where: Origin) {
+    if (!api || control.current !== c) return false;
+    const r = await overlap((ctx) =>
+      api.privateSession({ workspace: where.session }, ctx),
+    );
+    if (control.current !== c) return false;
+    if (r.kind === "done" && r.value) return true;
+    end("Voice requires an owner-only session.");
+    return false;
+  }
+  useEffect(() => {
+    const c = control.current;
+    if (phase !== "live" || !bridging || !c || !origin) return;
+    const watcher = followChat(
+      () => c.startup(),
+      (value) => {
+        if (control.current !== c || value === lastChat.current) return;
+        if (call.current?.refresh(value)) lastChat.current = value;
+      },
+      () => {
+        if (control.current === c) end("Could not refresh chat context.");
+      },
+    );
+    sync.current = watcher;
+    watcher.notify();
+    return () => {
+      watcher.close();
+      if (sync.current === watcher) sync.current = undefined;
+    };
+  }, [phase, bridging, origin]);
+  async function continueInChat() {
+    const c = control.current;
+    if (!c || !origin || decision.current) return;
+    const excerpt = spoken.current.snapshot(origin);
+    if (
+      !(await stillPrivate(c, origin)) ||
+      decision.current ||
+      control.current !== c
+    )
+      return;
+    if (!excerpt || !insertDraft(excerpt)) {
+      setError("Open this call’s original conversation to insert the draft.");
+      return;
+    }
+    end();
+    show(false);
+  }
   function begin(where?: Origin) {
     if (!where || where.session !== thread?.id || !api || call.current) return;
     setError("");
@@ -387,12 +464,18 @@ function Panel() {
       autoSend: Number(handsFree),
       announcements: Number(updates),
     });
+    setBridging(syncChat);
+    const tail = (spoken.current = new SpokenTail());
     setPhase("connecting");
     show(saveCalls && !archive);
     retryOrigin.current = where;
     setOrigin(where);
     const c: Control = new Control({
       trace: log.trace,
+      handoff: () => {
+        const part = tail.take(where);
+        return shareRef.current && record ? part : undefined;
+      },
       task: (session, request) => {
         if (control.current !== c) return;
         record?.task(session, request);
@@ -403,6 +486,8 @@ function Panel() {
           ? latest.current.thread
           : undefined,
       async channel() {
+        if (!(await stillPrivate(c, where)))
+          throw Error("Read access required");
         if (!feed.current) log.trace("feed.open", { pinned: 1 });
         for (let i = 0; i < 100 && control.current === c; i++) {
           if (feed.current) return feed.current;
@@ -443,6 +528,7 @@ function Panel() {
             };
           }
           if (control.current !== c) return { sdp: "", error: "Call ended." };
+          lastChat.current = context;
           const r = await overlap((ctx) =>
             api.connect({ ...input, workspace: where.session, context }, ctx),
           );
@@ -455,9 +541,9 @@ function Panel() {
           interrupted: () => {
             if (control.current === c && decision.current) answer(false);
           },
-          execute: async (tool) => {
+          execute: async (tool, current) => {
             try {
-              const result = await c.execute(tool);
+              const result = await c.execute(tool, current);
               if (tool.name === "send_request") notify();
               return result;
             } catch (e) {
@@ -469,6 +555,8 @@ function Panel() {
               throw e;
             }
           },
+          spoken: tail,
+          resumed: () => sync.current?.notify(),
           caption: (role, text) => {
             if (control.current === c) {
               record?.caption(role, text);
@@ -489,6 +577,7 @@ function Panel() {
             if (control.current === c) end(reason);
           },
           ready: () => {
+            sync.current?.notify();
             log.trace("call.ready");
             setPhase("live");
           },
@@ -507,7 +596,7 @@ function Panel() {
           session={origin.session}
           conversation={origin.conversation}
           feed={feed}
-          watch={updates && watched ? notify : undefined}
+          watch={bridging || (updates && watched) ? onChat : undefined}
         />
       )}
       {on &&
@@ -567,6 +656,21 @@ function Panel() {
             {on && transcript.current && !notSaved && (
               <small>Saving captions to this Pi</small>
             )}
+            {on && transcript.current && !question && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={share}
+                  onChange={(e) => setShare(e.target.checked)}
+                />{" "}
+                Attach captions to voice requests
+              </label>
+            )}
+            {on && transcript.current && share && (
+              <small>
+                Up to six recent lines stay in chat even if you delete the call.
+              </small>
+            )}
             {lines.length > 0 && (
               <div ref={captions} className={styles.captions}>
                 {lines.map((l, i) => (
@@ -575,6 +679,17 @@ function Panel() {
                   </p>
                 ))}
               </div>
+            )}
+            {on && origin && !question && spoken.current.snapshot(origin) && (
+              <>
+                <button type="button" onClick={() => void continueInChat()}>
+                  Continue in chat
+                </button>
+                <small>
+                  Ends the call and adds recent captions to your draft. Nothing
+                  is sent.
+                </small>
+              </>
             )}
             {question && (
               <div className={styles.question}>
@@ -639,6 +754,11 @@ function Panel() {
 }
 export default defineFacet((_host, self) => {
   self.contribute(Translations, messages.translations);
+  mentionType(self, Spoken, {
+    title: messages.message("context"),
+    icon: VoiceIcon,
+    look: { shows: () => true, component: VoiceLook },
+  });
   preferenceSection(self, {
     name: "voice",
     title: messages.message("section"),

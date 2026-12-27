@@ -314,3 +314,39 @@
     opacity: 0.85;
   }
 }
+.excerpt {
+  width: min(390px, calc(100vw - 32px));
+  box-sizing: border-box;
+  max-height: 75dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: 1px solid #ffffff24;
+  border-radius: 16px;
+  padding: 18px;
+  background: #1a1e27;
+  color: #edf0f7;
+  font: 14px/1.5 system-ui;
+}
+.excerpt header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.excerpt small {
+  color: #bac2d3;
+}
+.excerpt b {
+  color: #9ce3d3;
+}
+.excerpt button {
+  background: #292f3b;
+  color: inherit;
+  border: 1px solid #ffffff24;
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.excerpt::backdrop {
+  background: #0007;
+}

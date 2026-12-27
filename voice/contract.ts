@@ -9,7 +9,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { voice } from "./plugin.ts";
 export const Broker = voice.remote("broker", {
-  version: 3,
+  version: 4,
   params: {},
   hostAddress: () => Server(),
   admission: obj({}),
@@ -22,6 +22,7 @@ export const Broker = voice.remote("broker", {
       }),
       bool(),
     ),
+    privateSession: method(obj({ workspace: WorkspaceId }), bool()),
     configured: method(obj({}), bool()),
     configure: method(obj({ key: str({ max: 512 }) }), bool()),
     connect: method(

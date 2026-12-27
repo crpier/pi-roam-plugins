@@ -128,6 +128,7 @@ test(
       );
       await client.root(async (c) => {
         const broker = await c.get(Broker, {});
+        assert.equal(await broker.privateSession({ workspace }, c), false);
         const refusal = await broker.connect(
           {
             workspace,

@@ -1,3 +1,4 @@
+import type { Excerpt } from "./handoff.ts";
 import { SessionContext } from "./context.ts";
 export type Thread = { id: string; title: string; status?: string };
 export type HistoryOptions = {
@@ -9,7 +10,13 @@ export type Delivery = "steer" | "queue";
 export type Message = { id: number; role: "user" | "assistant"; text: string };
 export type Feed = {
   history(options?: HistoryOptions): Promise<Message[]>; // chronological, final answers only for assistant
-  submit(text: string, delivery: Delivery, requestId: string): Promise<void>;
+  submit(
+    text: string,
+    delivery: Delivery,
+    requestId: string,
+    excerpt?: Excerpt,
+    current?: () => boolean,
+  ): Promise<void>;
 };
 // A call receives exactly one conversation capability. No target lookup by name or ID.
 export class Dispatcher {
@@ -17,7 +24,7 @@ export class Dispatcher {
   private feed: Feed;
   private sends = new Map<
     string,
-    { signature: string; result: Promise<Thread> }
+    { signature: string; result: Promise<Thread | undefined> }
   >();
   private watches = new Set<string>();
   private heard = new Set<number>();
@@ -43,7 +50,14 @@ export class Dispatcher {
   markHeard(messageId: number) {
     this.heard.add(messageId);
   }
-  async send(text: string, delivery: Delivery, callId: string) {
+  async send(
+    text: string,
+    delivery: Delivery,
+    callId: string,
+    review?: () => Promise<
+      { excerpt: Excerpt | undefined; current: () => boolean } | undefined
+    >,
+  ) {
     const thread = this.thread();
     if (
       !text.trim() ||
@@ -59,11 +73,21 @@ export class Dispatcher {
     }
     const requestId = crypto.randomUUID();
     const marker = `[Voice request ${requestId}]`;
-    this.watches.add(marker);
     // Keep the watch even on uncertain delivery. Repeated tool events never send twice.
     const result = Promise.resolve().then(async () => {
       this.thread();
-      await this.feed.submit(`${marker} ${text}`, delivery, requestId);
+      // Claim the tool ID before consuming captions or asking for confirmation.
+      const approved = await review?.();
+      if (review && !approved?.current()) return;
+      this.thread();
+      this.watches.add(marker);
+      await this.feed.submit(
+        `${marker} ${text}`,
+        delivery,
+        requestId,
+        approved?.excerpt,
+        approved?.current,
+      );
       return thread;
     });
     this.sends.set(callId, { signature, result });

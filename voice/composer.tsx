@@ -1,3 +1,4 @@
+import { attachment, type Excerpt } from "./handoff.ts";
 import { Wave } from "./wave.tsx";
 import { useSyncExternalStore, useLayoutEffect } from "react";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
@@ -44,7 +45,26 @@ function subscribePresence(listener: () => void) {
 export function useHasComposer() {
   return useSyncExternalStore(subscribePresence, () => mounted > 0);
 }
-export function VoiceButton({ where }: ComposerButtonProps) {
+const composers = new Set<ComposerButtonProps>();
+export function insertDraft(subject: Excerpt) {
+  const target = [...composers].find(
+    ({ where }) =>
+      where.session === subject.session &&
+      where.conversation === subject.conversation,
+  );
+  if (!target) return false;
+  target.insert([{ ...attachment(subject), id: crypto.randomUUID() }]);
+  target.focus();
+  return true;
+}
+export function VoiceButton(props: ComposerButtonProps) {
+  const { where } = props;
+  useLayoutEffect(() => {
+    composers.add(props);
+    return () => {
+      composers.delete(props);
+    };
+  }, [props]);
   const scoped = useSyncExternalStore(subscribe, () => state);
   const phase =
     where.conversation && where.session && scoped?.session === where.session
