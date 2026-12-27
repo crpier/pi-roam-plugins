@@ -14,6 +14,7 @@ for (const engine of ["live", "realtime"] as const) {
     const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
     let connected = false,
       closed = false;
+    const offers: boolean[] = [];
     const messages: string[] = [];
     const channel = {
       send(message: string) {
@@ -72,12 +73,12 @@ for (const engine of ["live", "realtime"] as const) {
     const call = startCall(
       { engine, model: "fake", voice: "marin" },
       async (offer) => {
+        offers.push(offer.recovered);
         assert.equal(offer.sdp, "v=0 offer");
         return { sdp: "v=0 answer", error: "" };
       },
       {
         tuning: { retry: true, sensitivity: "high", pause: "long" },
-        origin: "home-id",
         ready() {
           connected = true;
         },
@@ -88,8 +89,8 @@ for (const engine of ["live", "realtime"] as const) {
     );
     await tick();
     assert.ok(connected);
-    assert.match(messages[0], /home-id/);
-    assert.match(messages[0], /any session/);
+    assert.deepEqual(offers, [false]);
+    assert.doesNotMatch(messages.join(" "), /instructions/);
     call.mute(true);
     assert.equal(track.enabled, false);
     call.mute(false);
@@ -104,7 +105,7 @@ for (const engine of ["live", "realtime"] as const) {
     peers[0].onconnectionstatechange();
     await tick();
     assert.deepEqual(added, [true, false]);
-    assert.match(messages.join(" "), /Connection resumed/);
+    assert.deepEqual(offers, [false, true]);
     peers[0].onconnectionstatechange();
     peers[1].connectionState = "disconnected";
     peers[1].onconnectionstatechange();

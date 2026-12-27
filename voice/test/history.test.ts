@@ -8,7 +8,7 @@ import {
   testHarness,
   TEST_MODEL_PROVIDER,
 } from "@earendil-works/pi-roam/v1/testing";
-import { History } from "../contract.ts";
+import { Broker, History } from "../contract.ts";
 import { capture, parse } from "../history.ts";
 const uuid = () => crypto.randomUUID();
 test("captions survive display truncation; retries, task references and termination stay ordered", async () => {
@@ -126,6 +126,22 @@ test(
           ),
         ctx,
       );
+      await client.root(async (c) => {
+        const broker = await c.get(Broker, {});
+        const refusal = await broker.connect(
+          {
+            workspace,
+            context: "{}",
+            recovered: false,
+            sdp: "invalid",
+            engine: "live",
+            model: "fake",
+            voice: "marin",
+          },
+          c,
+        );
+        assert.match(refusal.error, /owner-only/);
+      }, ctx);
       await h.close(ctx);
       server = await server.restart(ctx);
       const next = await server.client(me, ctx);

@@ -5,7 +5,7 @@ import { meter } from "./levels.ts";
 import { Protocol, type Handlers } from "./protocol.ts";
 import type { Options } from "./openai.ts";
 type Broker = (
-  offer: Options & { sdp: string },
+  offer: Options & { sdp: string; recovered: boolean },
 ) => Promise<{ sdp: string; error: string }>;
 export function startCall(
   options: Options,
@@ -68,11 +68,10 @@ export function startCall(
   function open() {
     connection = transport(
       options,
-      broker,
+      (offer) => broker({ ...offer, recovered: replaced }),
       {
         ...h,
         error: fail,
-        recovered: replaced,
         ready() {
           reconnecting = false;
           setActivity("listening");
@@ -104,7 +103,7 @@ export function startCall(
 }
 function transport(
   options: Options,
-  broker: Broker,
+  broker: (offer: Options & { sdp: string }) => ReturnType<Broker>,
   h: Handlers,
   initiallyMuted: boolean,
   policy: ReturnType<typeof recovery>,
@@ -235,9 +234,7 @@ function transport(
       trace?.("mic.denied", {
         reason: e instanceof Error ? e.name : "unknown",
       });
-      return fail(
-        "Mic unavailable. Allow mic access over HTTPS or localhost.",
-      );
+      return fail("Mic unavailable. Allow mic access over HTTPS or localhost.");
     }
     if (closed) {
       mic.getTracks().forEach((t) => t.stop());

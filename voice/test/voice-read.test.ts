@@ -43,18 +43,12 @@ test("Live read routes even if IDs are missing on individual events, across mult
     ...roamFeed({ can: { read: reader } } as never, {} as never),
     stop: async () => {},
   };
-  const c = new Control(
-    {
-      threads: () => [{ id: "home", title: "Starting thread" }],
-      current: () => "another",
-      channel: async () => channel,
-      log: (line) => logs.push(line),
-      confirm: async () => false,
-      open() {},
-      create: async () => "",
-    },
-    "home",
-  );
+  const c = new Control({
+    thread: () => ({ id: "home", title: "Starting thread" }),
+    channel: async () => channel,
+    log: (line) => logs.push(line),
+    confirm: async () => false,
+  });
   const p = new Protocol("live", (x) => sent.push(x), {
     execute: (call) => c.execute(call),
     caption() {},
@@ -70,7 +64,7 @@ test("Live read routes even if IDs are missing on individual events, across mult
       type: "response.output_item.done",
       item: {
         type: "function_call",
-        name: "read_thread",
+        name: "get_conversation",
         call_id: "abc",
         arguments: "{}",
       },

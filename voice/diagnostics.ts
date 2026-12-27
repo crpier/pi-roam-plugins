@@ -72,7 +72,6 @@ const categories = [
   "approved",
   "declined",
   "session.update",
-  "session.instructions.append",
   "session.commentary.append",
   "response.item.create",
   "conversation.item.create",
@@ -123,21 +122,15 @@ const categories = [
   "Error",
 ] as const;
 const tools = [
-  "search_threads",
-  "read_thread",
   "get_last_message",
   "get_last_reply",
   "get_conversation",
-  "get_active_agents",
   "get_session_status",
   "get_recent_changes",
   "continue_reading",
   "repeat_reading",
   "send_request",
-  "send_message",
-  "open_thread",
   "interrupt_thread",
-  "create_thread",
 ] as const;
 const metrics = [
   "count",

@@ -24,8 +24,8 @@ export function message(raw: unknown): Message[] {
     return [];
   const parts = m.content;
   if (m.role === "user") {
-    // Internal reports use the user role but must not supersede a voice request.
-    if (entry.data?.author?.kind === "subagent") return [];
+    // Plugin, peer and subagent inputs also have the model role "user".
+    if (entry.data?.author?.kind !== "person") return [];
     const said = parts[entry.data?.chat ? 2 : 1];
     if (
       said?.type === "text" &&
@@ -77,7 +77,7 @@ export function roamFeed(
             ? first !== undefined && first <= options.untilId
             : options?.needReply
               ? messages.some((m) => m.role === "assistant")
-              : messages.length >= 20;
+              : messages.length >= (options?.recent ?? 20);
         if (!page.more || !first || first <= 1 || enough) break;
         maxEntry = (first - 1) as EntriesQuery["maxEntry"];
       }

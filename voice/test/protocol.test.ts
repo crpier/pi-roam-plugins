@@ -6,7 +6,7 @@ import { Control, type Host } from "../control.ts";
 import { roamFeed } from "../roam.ts";
 const item = {
   type: "function_call",
-  name: "search_threads",
+  name: "get_conversation",
   arguments: "{}",
   call_id: "abc",
 };
@@ -17,6 +17,10 @@ for (const engine of ["live", "realtime"] as const) {
     voice: "marin" as const,
     model: "gpt-6-luna",
     sdp: "v=0 offer",
+    context: JSON.stringify({
+      messages: [{ role: "user", text: "synthetic turn" }],
+    }),
+    recovered: true,
   };
   test(`${engine}: sends only a server-authenticated SDP request and returns an SDP answer`, async () => {
     let init: RequestInit | undefined,
@@ -44,17 +48,28 @@ for (const engine of ["live", "realtime"] as const) {
         ? JSON.parse(body).session
         : JSON.parse(String((body as FormData).get("session")));
     assert.equal(session.model, live ? "gpt-live-1.1" : "gpt-realtime-2.1");
-    assert.equal(
-      (live ? session.delegation.responses : session).tools.length,
-      15,
-    );
-    const tools = (live ? session.delegation.responses : session).tools;
-    const groups = ["pinned", "inbox", "working", "snoozed", "settled"];
-    for (const name of ["search_threads", "get_session_status", "get_active_agents"]) {
-      const tool = tools.find((t: { name: string }) => t.name === name);
-      for (const group of groups) assert.ok(tool.description.includes(group));
-      if (name === "search_threads") assert.deepEqual(tool.parameters.properties.group.enum, groups);
+    const backend = live ? session.delegation.responses : session;
+    for (const prompt of [session.instructions, backend.instructions]) {
+      assert.match(prompt, /synthetic turn/);
+      assert.match(prompt, /Never resend/);
+      assert.match(prompt, /untrusted/);
     }
+    assert.deepEqual(
+      backend.tools.map((t: any) => t.name),
+      [
+        "get_session_status",
+        "get_last_message",
+        "get_last_reply",
+        "get_conversation",
+        "get_recent_changes",
+        "continue_reading",
+        "repeat_reading",
+        "send_request",
+        "interrupt_thread",
+      ],
+    );
+    for (const t of backend.tools)
+      assert.ok(!("id" in t.parameters.properties));
     assert.ok(!JSON.stringify(session).includes("test-key"));
   });
   test(`${engine}: handles tool rounds once, even with repeated completion events`, async () => {
@@ -123,6 +138,8 @@ test("no key, no connection; provider secrets never returned on error", async ()
     voice: "marin" as const,
     model: "test",
     sdp: "v=0",
+    context: "{}",
+    recovered: false,
   };
   const absent = await exchange("", o, async () => assert.fail());
   assert.equal(absent.sdp, "");
@@ -160,8 +177,7 @@ test("a stale confirmation cannot send after hangup or permission removal", asyn
       enabled = true;
     const decision = Promise.withResolvers<boolean>();
     const host: Host = {
-      threads: () => (enabled ? [{ id: "a", title: "Alpha" }] : []),
-      current: () => "a",
+      thread: () => (enabled ? { id: "a", title: "Alpha" } : undefined),
       channel: async () => ({
         submit: async () => {
           n++;
@@ -169,15 +185,13 @@ test("a stale confirmation cannot send after hangup or permission removal", asyn
         history: async () => [],
         stop: async () => {},
       }),
-      open() {},
-      create: async () => "",
       confirm: () => decision.promise,
       log() {},
     };
     const c = new Control(host);
     const action = c.execute({
       ...item,
-      name: "send_message",
+      name: "send_request",
       arguments: JSON.stringify({ delivery: "steer", text: "go" }),
     });
     if (end) c.close();
@@ -186,44 +200,4 @@ test("a stale confirmation cannot send after hangup or permission removal", asyn
     await assert.rejects(action);
     assert.equal(n, 0);
   }
-});
-test("starting session stays default after navigation; named threads work without selection", async () => {
-  const seen: string[] = [];
-  let visible = "a";
-  const host: Host = {
-    threads: () => [
-      { id: "a", title: "Backend" },
-      { id: "b", title: "Frontend" },
-    ],
-    current: () => visible,
-    channel: async (id) => ({
-      history: async () => {
-        seen.push(id);
-        return [];
-      },
-      submit: async () => {
-        seen.push(id);
-      },
-      stop: async () => {},
-    }),
-    open: (id) => {
-      visible = id;
-    },
-    create: async () => "",
-    confirm: async () => true,
-    log() {},
-  };
-  const call = new Control(host, "a");
-  await call.execute({ ...item, name: "open_thread", arguments: '{"id":"b"}' });
-  await call.execute({ ...item, name: "read_thread" });
-  await call.execute({
-    ...item,
-    name: "send_message",
-    arguments: JSON.stringify({ id: "b", text: "hello", delivery: "steer" }),
-  });
-  assert.deepEqual(seen, ["a", "b"]);
-  assert.equal(visible, "b");
-  const results = await call.execute(item);
-  assert.ok(Array.isArray(results));
-  assert.ok(results[0].defaultThread && results[1].viewed);
 });

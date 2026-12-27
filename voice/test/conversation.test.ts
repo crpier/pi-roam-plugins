@@ -10,7 +10,6 @@ function fixture(engine: "live" | "realtime", execute = async () => "ok") {
   const sent: object[] = [],
     mute: boolean[] = [];
   const p = new Protocol(engine, (x) => sent.push(x), {
-    recovered: true,
     playback: (on) => mute.push(on),
     execute,
     ready() {},
@@ -29,7 +28,7 @@ function fixture(engine: "live" | "realtime", execute = async () => "ok") {
 }
 const item = {
   type: "function_call",
-  name: "read_thread",
+  name: "get_conversation",
   call_id: "1",
   arguments: "{}",
 };
@@ -60,10 +59,10 @@ test("floor follows user → thinking → buffered playout; announcements requir
 });
 for (const engine of ["live", "realtime"] as const) {
   const live = engine === "live";
-  test(`${engine}: recovered sessions instruct against accidental replay`, () => {
+  test(`${engine}: provider startup never overwrites the initial instructions`, () => {
     const { p, send, sent } = fixture(engine);
     send(live ? "session.started" : "session.created");
-    assert.match(JSON.stringify(sent), /Never resend/);
+    assert.doesNotMatch(JSON.stringify(sent), /instructions/);
     p.close();
   });
   test(`${engine}: barge-in silences playback and retires stale function calls`, async () => {

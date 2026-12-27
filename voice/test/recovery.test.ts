@@ -81,33 +81,33 @@ test("priority favors approvals, failures and completed work ahead of progress; 
   assert.ok(result.text.length <= 350);
 });
 test("deferred replies survive a busy floor, group once and never resubmit a replayed send", async () => {
-  const threads = ["A", "B"].map((id) => ({ id, title: id }));
-  const history = new Map<string, Message[]>();
+  const history: Message[] = [];
   let sends = 0;
   const c = new Control({
-    threads: () => threads,
-    current: () => undefined,
-    open() {},
+    thread: () => ({ id: "here", title: "Here" }),
     log() {},
-    create: async () => "",
     confirm: async () => true,
-    channel: async (id) => ({
+    channel: async () => ({
       stop: async () => {},
       submit: async (text) => {
         sends++;
-        history.set(id, [
-          { id: 1, role: "user", text },
-          { id: 2, role: "assistant", text: "Finished " + id },
-        ]);
+        history.push(
+          { id: history.length + 1, role: "user", text },
+          {
+            id: history.length + 2,
+            role: "assistant",
+            text: "Finished " + text.at(-1),
+          },
+        );
       },
-      history: async () => history.get(id) ?? [],
+      history: async () => history,
     }),
   });
   for (const id of ["A", "B", "B"])
     await c.execute({
       call_id: id,
       name: "send_request",
-      arguments: JSON.stringify({ id, text: "task" }),
+      arguments: JSON.stringify({ text: "task " + id }),
     });
   assert.equal(sends, 2);
   assert.equal(await c.check(() => false), true);

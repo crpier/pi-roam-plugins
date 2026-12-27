@@ -1,6 +1,6 @@
 import type { Trace } from "./diagnostics.ts";
 import { Conversation } from "./conversation.ts";
-import { sessionRules, type Engine } from "./openai.ts";
+import type { Engine } from "./openai.ts";
 export type ToolCall = { call_id: string; name: string; arguments: string };
 type Item = ToolCall & { type: string };
 type Event = {
@@ -15,8 +15,6 @@ type Event = {
   error?: { code?: string };
 };
 export type Handlers = {
-  origin?: string;
-  recovered?: boolean;
   tuning?: {
     sensitivity: "low" | "normal" | "high";
     pause: "short" | "normal" | "long";
@@ -132,58 +130,30 @@ export class Protocol {
     const delegationId = e.delegation_id ?? e.delegation?.id;
     if (e.type === (live ? "session.started" : "session.created")) {
       trace?.("provider.ready");
-      const home = this.handlers.origin;
-      const scope =
-        (home
-          ? `The starting thread is ${JSON.stringify(home)}. `
-          : "The call started outside a thread. ") +
-        (this.handlers.recovered
-          ? "Connection resumed. Earlier actions may have completed. Never resend anything without an explicit new user request. "
-          : "");
-      const instructions = scope + sessionRules;
-      if (live) {
-        this.emit({
-          type: "session.update",
-          session: {
-            delegation: { type: "responses", responses: { instructions } },
-          },
-        });
-        this.emit({
-          type: "session.instructions.append",
-          delegation_id: null,
-          content:
-            scope +
-            " Delegate every thread, status, message and work request to your backend. Read verbatim when requested; do not summarize unless asked. Never resume interrupted speech unprompted.",
-        });
-      } else
+      // Instructions and chat excerpts already arrived in the initial offer. A
+      // late instructions update would erase context or race the first utterance.
+      if (!live && this.handlers.tuning)
         this.emit({
           type: "session.update",
           session: {
             type: "realtime",
-            ...(this.handlers.tuning
-              ? {
-                  audio: {
-                    input: {
-                      turn_detection: {
-                        type: "server_vad",
-                        create_response: true,
-                        interrupt_response: true,
-                        threshold: { low: 0.7, normal: 0.5, high: 0.35 }[
-                          this.handlers.tuning.sensitivity
-                        ],
-                        silence_duration_ms: {
-                          short: 350,
-                          normal: 500,
-                          long: 900,
-                        }[this.handlers.tuning.pause],
-                      },
-                    },
-                  },
-                }
-              : {}),
-            instructions:
-              "You are Pi Voice. Speak naturally and wait for the user. " +
-              instructions,
+            audio: {
+              input: {
+                turn_detection: {
+                  type: "server_vad",
+                  create_response: true,
+                  interrupt_response: true,
+                  threshold: { low: 0.7, normal: 0.5, high: 0.35 }[
+                    this.handlers.tuning.sensitivity
+                  ],
+                  silence_duration_ms: {
+                    short: 350,
+                    normal: 500,
+                    long: 900,
+                  }[this.handlers.tuning.pause],
+                },
+              },
+            },
           },
         });
       this.handlers.ready();

@@ -2,9 +2,8 @@ import type { Message, Thread } from "./dispatcher.ts";
 
 // Only retain positions, never copies of message bodies. Recheck access and fetch
 // again even when repeating a passage. Entry numbers are stable within a feed.
-type Cursor = { thread: string; ids: number[]; index: number; offset: number };
+type Cursor = { ids: number[]; index: number; offset: number };
 export const readTools = [
-  "read_thread",
   "get_last_message",
   "get_last_reply",
   "get_conversation",
@@ -13,45 +12,33 @@ export const readTools = [
   "repeat_reading",
 ];
 export class SessionContext {
-  private last?: string;
   private cursor?: Cursor;
-  private seen = new Map<string, number>();
-  remember(id?: string) {
-    this.last = id;
-  }
-  resolve(id: unknown, origin: string | undefined, viewed: string | undefined) {
-    if (id === undefined) return origin;
-    if (typeof id !== "string") return;
-    const ref = id.trim();
-    switch (ref) {
-      case "current":
-      case "default":
-      case "here":
-      case "starting":
-        return origin;
-      case "viewed":
-      case "visible":
-        return viewed;
-      case "it":
-      case "last":
-      case "that":
-        return this.last;
-      default:
-        return ref || undefined;
+  private seen?: number;
+  // A separate snapshot, not a read-aloud operation. Never retain the text in the cursor.
+  startup(thread: Thread, history: Message[]) {
+    this.seen ??= history.at(-1)?.id ?? 0;
+    const messages: {
+      role: Message["role"];
+      text: string;
+      truncated: boolean;
+    }[] = [];
+    const snapshot = { title: thread.title.slice(0, 160), messages };
+    for (const m of history.slice(-8).reverse()) {
+      const { role, text, truncated } = excerpt(clean(m), 0, 1400);
+      messages.unshift({ role, text, truncated });
+      if (JSON.stringify(snapshot).length > 5000) {
+        messages.shift();
+        break;
+      }
     }
-  }
-  continuation() {
-    return this.cursor?.thread;
+    return JSON.stringify(snapshot);
   }
   position() {
     return this.cursor?.ids[this.cursor.index];
   }
   read(thread: Thread, history: Message[], tool: string, verbatim: boolean) {
-    const all = history.map((m) => ({
-      ...m,
-      text: m.text.replace(/^\[Voice request [a-f0-9-]{36}\] /, ""),
-    }));
-    const previous = this.seen.get(thread.id);
+    const all = history.map(clean);
+    const previous = this.seen;
     const resume = tool === "continue_reading" || tool === "repeat_reading";
     const changes = tool === "get_recent_changes";
     const eligible =
@@ -73,11 +60,10 @@ export class SessionContext {
       : {};
     if (!resume) {
       this.cursor = undefined;
-      if (changes || tool === "get_conversation" || tool === "read_thread")
-        this.seen.set(thread.id, all.at(-1)?.id ?? previous ?? 0);
+      if (changes || tool === "get_conversation")
+        this.seen = all.at(-1)?.id ?? previous ?? 0;
       if (selected.length)
         this.cursor = {
-          thread: thread.id,
           ids: selected.map((m) => m.id),
           index: verbatim ? 0 : selected.length - 1,
           offset: 0,
@@ -90,8 +76,7 @@ export class SessionContext {
       }
     }
     const c = this.cursor;
-    if (!c || c.thread !== thread.id)
-      return { thread, messages: [], ...meta, more: false };
+    if (!c) return { thread, messages: [], ...meta, more: false };
     let index = c.index,
       offset = c.offset;
     let item = all.find((m) => m.id === c.ids[index]);
@@ -120,6 +105,12 @@ export class SessionContext {
       more: part.truncated || index + 1 < c.ids.length,
     };
   }
+}
+function clean(m: Message) {
+  return {
+    ...m,
+    text: m.text.replace(/^\[Voice request [a-f0-9-]{36}\] /, ""),
+  };
 }
 function excerpt(message: Message, start: number, limit: number) {
   let end = start + limit;

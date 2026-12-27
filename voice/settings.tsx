@@ -142,10 +142,7 @@ function OwnerSettings() {
       configure(!!value);
       setError("");
       if (key.current) key.current.value = "";
-    } else
-      setError(
-        "Key update failed. Check the key format and Pi’s vault.",
-      );
+    } else setError("Key update failed. Check the key format and Pi’s vault.");
   }
   return (
     <div className={styles.preferences}>
@@ -278,8 +275,9 @@ function OwnerSettings() {
         <RowNote>
           {configured ? "Key set. " : ""}Pi encrypts your key in its server
           vault and keeps it across restarts. Use Forget key to remove it. Calls
-          send audio and requested thread data to OpenAI and use your API
-          balance.
+          send audio, this session’s title and up to eight recent messages to
+          OpenAI at startup and reconnection. You can ask for more from this
+          conversation. API charges apply. Leaving the session ends the call.
         </RowNote>
         <SwitchRow
           label="Send without reviewing messages"
@@ -379,9 +377,7 @@ function AudioSettings() {
     ).catch(() => {
       if (controller.signal.aborted) return;
       stop();
-      warn(
-        "Mic test failed. Check permissions or switch inputs.",
-      );
+      warn("Mic test failed. Check permissions or switch inputs.");
     });
   }
   function picker(key: "microphone" | "speaker", label: string) {
