@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as ctx, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
 import { builtInPlugin, owner, TEST_MODEL_PROVIDER, testHarness, testServer } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
+import { DelegationKind } from "../contract.ts";
 import { TOOL, Tree } from "../worker.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -30,6 +31,21 @@ it("delegates twice with native operational tools off", async () => {
 			ctx,
 		);
 		try {
+			h.respond([ask("no opt-in"), text("denied")]);
+			await h.ask("should deny", ctx);
+			assert.match(h.results().at(-1)!.text, /not available/);
+			const { thing } = await makeThing(
+				things,
+				DelegationKind,
+				{
+					workspace: h.session,
+					name: "Delegation",
+					input: { enabled: true },
+					by: { kind: "person", person: principal.person },
+				},
+				ctx,
+			);
+			await h.held(thing, () => true, withAbortSignal(AbortSignal.timeout(10000), ctx));
 			const seen: string[] = [];
 			h.respond([
 				ask("lead task"),
@@ -57,7 +73,10 @@ it("delegates twice with native operational tools off", async () => {
 				[1, 2],
 			);
 			assert.deepEqual(
-				h.results().map((r) => JSON.parse(r.text)),
+				h
+					.results()
+					.slice(-1)
+					.map((r) => JSON.parse(r.text)),
 				[{ name: "Lead", text: "lead result", conversation: tree.edges[0].child, state: "answered" }],
 			);
 			await h.restart(ctx);

@@ -39,6 +39,8 @@ Run as the Pi owner, with the appropriate Pi selector if needed. Keep that folde
 | Install folder | What it adds |
 | --- | --- |
 | [threads](threads/) | Inbox, working, snoozed and settled sessions; sidebar replacement |
+| [delegation](delegation/) | Opt-in recursive delegation using native subagent conversations |
+| [subagent-status](subagent-status/) | Recover completed rows after a worker restart (Pi Roam #13607) |
 | [scheduler](scheduler/) | One-off and repeating prompts across sessions |
 | [goal](goal/) | A goal with completion checks and automatic follow-ups |
 | [inline-widgets](inline-widgets/) | Responsive HTML visuals inside the transcript |

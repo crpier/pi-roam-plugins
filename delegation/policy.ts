@@ -1,12 +1,13 @@
 import { invalid } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { TaskId } from "@earendil-works/pi-roam/v1/worker";
+import { defaults } from "./contract.ts";
 export const TOOL = "crpier_delegate";
-export const LIST = TOOL + "_list";
-export const STOP = TOOL + "_stop";
+export const LIST = `${TOOL}_list`;
+export const STOP = `${TOOL}_stop`;
 export const control = [TOOL, LIST, STOP];
 // Operator-owned defaults. Profiles name direct tools, never dynamic namespaces or unrestricted access.
-export const limits = { depth: 2, active: 8, children: 4, history: 128 };
+export const limits = { active: 8, children: 4, history: 128 };
 export const profiles = {
 	lead: {
 		name: "Lead",
@@ -52,12 +53,13 @@ export function plan(
 	offered: string[],
 	taken: string[],
 	args: { profile?: Profile; name?: string; maxDepth?: number; tools?: string[] },
+	cap = defaults.maxDepth,
 ) {
 	const source = edges.find((e) => e.child === parent);
 	if (parent !== main && (!source || source.status !== "running" || source.profile !== "lead"))
 		throw invalid("args", "Not a live delegating parent");
 	const depth = (source?.depth ?? 0) + 1;
-	const maxDepth = Math.min(args.maxDepth ?? limits.depth, source?.maxDepth ?? limits.depth, limits.depth);
+	const maxDepth = Math.min(args.maxDepth ?? cap, source?.maxDepth ?? cap, cap);
 	if (depth > maxDepth) throw invalid("args", "Depth limit reached");
 	const running = edges.filter(active);
 	if (running.length >= limits.active || running.filter((e) => e.parent === parent).length >= limits.children)

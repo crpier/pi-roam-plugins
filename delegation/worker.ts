@@ -10,11 +10,13 @@ import {
 	oneOf,
 	opt,
 	str,
+	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
 import { chord, defineExtension } from "@earendil-works/pi-roam/v1/worker";
 import {
+	againWhen,
 	answered,
 	defineTool,
 	getThingWith,
@@ -22,7 +24,9 @@ import {
 	HeldThings,
 	SessionHarness,
 	SessionSettings,
+	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
+import { DelegationKind } from "./contract.ts";
 import { cascade, jobs, Owner, Tree } from "./jobs.ts";
 import { delegationPlugin as p } from "./plugin.ts";
 import { LIST, plan, STOP, subtree, TOOL } from "./policy.ts";
@@ -38,6 +42,16 @@ export default defineFacet((host) => {
 			defineExtension({
 				name: p.id("runtime"),
 				tasks: [Owner, Job],
+			}),
+		]);
+		thingHarness(self, DelegationKind, (things) => {
+			const nearestPolicy = things.at(-1);
+			const policy = nearestPolicy && withTicks(nearestPolicy.ref, "use");
+			if (!policy) return {};
+			const again = againWhen([policy.config], (value) => value.enabled);
+			if (!policy.config.value.enabled) return { again };
+			return {
+				again,
 				tools: [
 					defineTool({
 						name: TOOL,
@@ -64,6 +78,15 @@ export default defineFacet((host) => {
 							const s = settings.value;
 							if (!s?.known || s.ended || !args.task.trim())
 								throw invalid("args", "Need an active session and task");
+							const current = held.value?.things.get(DelegationKind.name)?.at(-1);
+							if (
+								!current ||
+								current.thing !== nearestPolicy.thing ||
+								nearestPolicy.ref.state.value.kind !== "live" ||
+								!withTicks(nearestPolicy.ref, "use") ||
+								!policy.config.value.enabled
+							)
+								throw invalid("args", "Delegation policy no longer permits spawning");
 							const nearest = held.value?.things.get(SubagentToolsKind.name)?.at(-1);
 							const id = nearest && idOf(SubagentToolsKind, nearest);
 							if (
@@ -82,7 +105,7 @@ export default defineFacet((host) => {
 								const call = String(api.taskId);
 								const existing = edges.find((e) => e.call === call);
 								if (existing) return { ...existing };
-								const spec = plan(edges, parent, s.main, offered, taken, args);
+								const spec = plan(edges, parent, s.main, offered, taken, args, policy.config.value.maxDepth);
 								const anchor = await tx.createTask(Owner, null, {
 									ownership: { kind: "conversation" },
 									conversationId: api.conversationId,
@@ -168,7 +191,7 @@ export default defineFacet((host) => {
 							}),
 					}),
 				],
-			}),
-		]);
+			};
+		});
 	});
 });

@@ -1,16 +1,15 @@
-# Delegation spike
+# Recursive delegation
 
-Test only. Do not install on a live Pi. The worker exposes `crpier_delegate` directly to all main conversations without a workspace enable switch. In each disposable session, main can create one Lead, which can create one Worker. Each call waits for the child's final text. No external provider is used in the test.
+Opt-in pilot for Pi Roam 1.10.0. Sessions use the built-in Subagents conversations, list and controls. The replacement tools maintain a separate durable job tree. No changes to the harness or Turn Stats. [Subagent status](../subagent-status/) is an optional UI workaround, not a runtime dependency.
 
-## Reproduce
+## Enable for one session first
 
-With matching Pi Roam 1.10.0 SDK dependencies available in this directory, run `tsc --noEmit`, `pi-roam plugin check .` and `npm test`. The SDK test server uses a temporary session, the real agent thing, and a scripted faux model. The built-in subagents worker is omitted, not merely hidden from the prompt. No private imports or SDK patches.
+Install `delegation` from a permanent checkout per the [repository guide](../README.md). Keep `pi.subagents` loaded. Wait for native jobs to settle, then override Subagents in the test session and turn its operational tools off. As an administrator, override Recursive delegation there, choose maximum depth (1–8, default 2, main is zero) and enable. The nearest policy applies. No opt-in means no delegation tools. If native operations are still on, new delegation requests are refused.
 
-The test verifies two linked child registrations, leaf tool exclusion, separate Worker → Lead and Lead → Main tool results, and retention of the tree and quota after a **settled** worker restart. It does not evaluate model judgment or recovery during a call.
+- `crpier_delegate({task, name?, profile?, wait?, tools?, maxDepth?})`: create a fresh child with a self-contained assignment. By default an asynchronous job sends its answer to its immediate parent. `wait:true` returns that answer instead. Use unique names. A lead can delegate; workers and reviewers cannot. With defaults, Main → Lead → Worker. Profiles inherit the session model; they are not independent security sandboxes. Lead and worker can use read, edit, write and shell commands when offered; reviewer gets only read. Explicit tool lists and depth options only narrow capabilities.
+- `crpier_delegate_list({})`: inspect your subtree and outcome summaries. These refer to delegated jobs, not later manual messages in their conversations.
+- `crpier_delegate_stop({name})`: request cancellation of a descendant and its subtree. Native archive/restore still operates on individual conversations.
 
-## Cutover considerations
+Limits: four active direct children per parent, eight active jobs and 128 total job records per session. A new session starts fresh. The native UI is flat. The stock sender prompt still mentions native messaging; children are instructed to return results instead. No token budget or custom model picker. Test restart recovery and cancellation under your workload before broad use.
 
-- A replacement can use the public worker API. SessionHarness provides the session agent's spawn permission, submission, and settlement. SessionSettings reflects registration. A Durable session document reserves parent/child edges before registration. The Lead receives only the direct delegation tool; the Worker receives no plugin tools. Do not generalize this to unrestricted child grants.
-- Disabling the built-in tools via the Subagents setting is not the same as unloading `pi.subagents`. The switch leaves the built-in UI and pending task handling in place. An independent tool does not automatically respect that switch. Provide its own explicit admin-controlled opt-in before deployment. For full removal, drain existing jobs, inventory persisted tasks and test rollback on a disposable instance first.
-- Removing the plugin loses its list, bar, conversation tabs and lifecycle handlers. The 1.10.0 harness still hardcodes main-only report wording and `pi__subagents__tools__send` in `plugins/harness/senders.ts`. Test corrective instructions with real models before rollout.
-- This spike permanently consumes two slots per session, including failed reservations. Fixed names can collide. No cancellation propagation, archive handling, orphan cleanup, in-flight restart reconciliation, time or token accounting, or custom UI. Production needs durable reconciliation across the registration boundary, explicit tool ceilings, bounded fan-out and cancellation before parallel delegation.
+To roll back, finish or stop jobs first, disable the policy and restore native Subagents tools. Disabling the policy alone does not cancel jobs. Keep the plugin loaded until work settles. Run `npm run check` and `npm test` with the matching SDK; the hybrid test uses sibling Turn Stats and Subagent Status sources and disposable data.
