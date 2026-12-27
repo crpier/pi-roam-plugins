@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "crpier.scheduler",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"title": "Scheduler",
 	"description": "Schedule one-off and recurring prompts in existing or new sessions.",
 	"requires": ["pi.harness", "pi.sessions"]

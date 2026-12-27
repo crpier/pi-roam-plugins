@@ -9,6 +9,10 @@ Ask Pi to schedule a prompt: “In three days remind me here to check adoption�
 - Target the current conversation's main agent, another session by ID, or a fresh session per occurrence in the original workspace. New sessions need self-contained prompts. Archived session targets are restored if permitted. New activity resurfaces settled sessions in Threads. A busy agent receives a follow-up, not a steering message. A queued occurrence suppresses additional submissions for that schedule until it starts. Fresh sessions wait for the previous run to finish.
 - The plugin sends as Scheduler. It checks access for the creator. A scheduled run may use the scheduler tools; normal model usage and approvals apply. Cancellation cannot recall accepted prompts. History records delivery, not whether the agent accomplished its task. Transient errors back off and retry with the same request ID. Permanent destination failures disable the schedule; correct the target and resume. History retains up to 100 events per schedule, newest first.
 
+## Background compaction
+
+After a successful main-agent answer above 80,000 context tokens (including cached tokens), Scheduler checks for an active future prompt targeting that session. If the answer is still current and the conversation is idle and not already compacting, it starts Pi’s normal `/compact` in the background. This can incur model usage. It does not change delivery times or guarantee cache savings. Paused and fresh-session schedules do not trigger it. The check runs on answers, not retroactively when another session creates a schedule.
+
 ## Development
 
 Use Pi Roam 1.10.0 and its matching SDK. `npm run check` checks TypeScript and the plugin manifest. `npm test` includes isolated Roam test servers and fake models. Install from this directory with `pi-roam plugin install "$PWD" --yes`.

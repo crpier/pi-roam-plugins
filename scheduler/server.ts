@@ -1,5 +1,6 @@
 import {
 	allow,
+	bool,
 	checkValue,
 	constant,
 	contribute,
@@ -30,7 +31,10 @@ import { installZones, ZoneStore } from "./zone-server.ts";
 const Store = schedulerPlugin.local("store", {
 	version: 1,
 	params: {},
-	members: { invoke: method(obj({ session: SessionId, person: str(), op: str(), args: str() }), str()) },
+	members: {
+		hasFuture: method(obj({ session: SessionId }), bool()),
+		invoke: method(obj({ session: SessionId, person: str(), op: str(), args: str() }), str()),
+	},
 });
 const Rows = schedulerPlugin.table("schedules", {
 	version: 1,
@@ -46,12 +50,17 @@ export default defineFacet((host) => {
 		Scheduler,
 		(_params, _principal, { session }, self) => {
 			const store = self.get(Store, {});
-			return { invoke: (args, ctx) => store.invoke({ ...args, session }, ctx) };
+			return {
+				hasFuture: (_, ctx) => store.hasFuture({ session }, ctx),
+				invoke: (args, ctx) => store.invoke({ ...args, session }, ctx),
+			};
 		},
 		{
 			admit: (_params, p) =>
 				constant(
-					p.kind === "worker" ? allow({ session: p.session }) : deny("Scheduler is only available to session workers"),
+					p.kind === "worker"
+						? allow({ session: p.session })
+						: deny("Scheduler is only available to session workers"),
 				),
 		},
 	);
@@ -104,7 +113,8 @@ export default defineFacet((host) => {
 							{
 								owner,
 								workspace: j.workspace,
-								session: j.destination ?? (j.target.type === "existing_session" ? j.target.session_id : undefined),
+								session:
+									j.destination ?? (j.target.type === "existing_session" ? j.target.session_id : undefined),
 								title: j.target.type === "new_session" ? (j.target.title ?? j.name) : undefined,
 								requestId: requestId(j),
 								text: message(j, Date.now()),
@@ -117,7 +127,10 @@ export default defineFacet((host) => {
 						record(j, Date.now(), { session });
 					} catch (error) {
 						ctx.abortSignal?.throwIfAborted();
-						record(j, Date.now(), { error: errorText(error), permanent: error instanceof PermanentDeliveryError });
+						record(j, Date.now(), {
+							error: errorText(error),
+							permanent: error instanceof PermanentDeliveryError,
+						});
 					}
 					await persist();
 				} finally {
@@ -137,6 +150,24 @@ export default defineFacet((host) => {
 			}
 		});
 		return {
+			hasFuture: ({ session }, ctx) =>
+				self.tx(async (tx) => {
+					const now = Date.now();
+					for await (const row of tx.rows(
+						rows,
+						query(Rows).where((r) => lt(r.wake, off)),
+					)) {
+						const job: Job = JSON.parse(row.data);
+						if (
+							job.state === "active" &&
+							job.due > now &&
+							job.target.type === "existing_session" &&
+							job.target.session_id === session
+						)
+							return true;
+					}
+					return false;
+				}, ctx),
 			invoke: async ({ person, session, op, args }, ctx) => {
 				if (checkValue(PersonId, person) !== undefined) throw invalid("args", "Invalid scheduler owner");
 				const zone = await zones.read({ person }, ctx);
@@ -184,7 +215,10 @@ export default defineFacet((host) => {
 							if (sending.has(prior.id)) throw new Error("Delivery in progress. Try again shortly.");
 							job = op === "cancel" ? { ...prior, state: "cancelled" } : update(prior, patch, session, now);
 						} else throw new Error("Unknown scheduler operation");
-						if (job.target.type === "existing_session" && checkValue(SessionId, job.target.session_id) !== undefined)
+						if (
+							job.target.type === "existing_session" &&
+							checkValue(SessionId, job.target.session_id) !== undefined
+						)
 							throw new Error("Invalid destination session ID");
 					} catch (error) {
 						throw invalid("args", errorText(error));
