@@ -1,3 +1,4 @@
+import { filler } from "./filler.ts";
 export type Line = {
   role: "You" | "Pi";
   status?: "final" | "partial" | "interrupted";
@@ -106,9 +107,17 @@ export function capture(
     clearTimeout(timer);
     timer = undefined;
     if (!doc.lines.length && !doc.tasks.length) return chain;
+    // Keep ASR's working indices intact. Only the filtered, sealed prefix
+    // determines durable IDs, including on retries and delayed corrections.
+    let through = 0;
+    const lines = doc.lines.filter((line, i) => {
+      if (filler(line.role, line.text)) return false;
+      if (i < sealed) through++;
+      return true;
+    });
+    if (!lines.length && !doc.tasks.length && !doc.revision) return chain;
     doc.revision++;
-    const through = sealed;
-    const snapshot = structuredClone(doc);
+    const snapshot = structuredClone({ ...doc, lines });
     chain = chain.then(async () => {
       if (conversation) snapshot.delivery = { from: delivered, through };
       const raw = JSON.stringify(snapshot);
@@ -169,7 +178,7 @@ export function capture(
     if (index !== undefined && index < sealed && key && final) {
       const earlier = doc.lines[index]!;
       if (earlier.status !== "partial" || earlier.text === final) return;
-      final = `Correction to caption ${index + 1}: ${final}`;
+      final = `Correction to caption ${doc.lines.slice(0, index + 1).filter((l) => !filler(l.role, l.text)).length}: ${final}`;
       index = undefined;
     }
     if (index === undefined && final && key) {

@@ -50,6 +50,8 @@ for (const engine of ["live", "realtime"] as const) {
     assert.equal(session.model, live ? "gpt-live-1.1" : "gpt-realtime-2.1");
     const backend = live ? session.delegation.responses : session;
     for (const prompt of [session.instructions, backend.instructions]) {
+      assert.match(prompt, /ask_session_agent/);
+      assert.match(prompt, /Never infer absence/);
       assert.match(prompt, /synthetic turn/);
       assert.match(prompt, /Never resend/);
       assert.match(prompt, /untrusted/);
@@ -64,6 +66,7 @@ for (const engine of ["live", "realtime"] as const) {
         "get_recent_changes",
         "continue_reading",
         "repeat_reading",
+        "ask_session_agent",
         "send_request",
         "interrupt_thread",
       ],

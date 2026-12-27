@@ -535,9 +535,12 @@ function Panel() {
           },
           execute: async (tool, current) => {
             try {
-              if (tool.name === "send_request") await record?.checkpoint();
+              const sending =
+                tool.name === "send_request" ||
+                tool.name === "ask_session_agent";
+              if (sending) await record?.checkpoint();
               const result = await c.execute(tool, current);
-              if (tool.name === "send_request") notify();
+              if (sending) notify();
               return result;
             } catch (e) {
               if (control.current === c)

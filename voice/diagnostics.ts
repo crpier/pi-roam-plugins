@@ -130,6 +130,7 @@ const tools = [
   "get_recent_changes",
   "continue_reading",
   "repeat_reading",
+  "ask_session_agent",
   "send_request",
   "interrupt_thread",
 ] as const;

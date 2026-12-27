@@ -1,3 +1,4 @@
+import { filler } from "./filler.ts";
 import {
   arr,
   obj,
@@ -82,7 +83,7 @@ export class SpokenTail {
     for (const line of [...this.lines].reverse()) {
       if (room < 40) break;
       const text = tail(line.text.trim(), room);
-      if (!text) continue;
+      if (!text || filler(line.speaker,line.text)) continue;
       lines.unshift({ speaker: line.speaker, text });
       room -= text.length;
     }

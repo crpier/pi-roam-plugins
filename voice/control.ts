@@ -121,7 +121,9 @@ export class Control {
         h.log("Stop requested · " + t.title);
         return { requested: t.title };
       }
+      case "ask_session_agent":
       case "send_request": {
+        const lookup = call.name === "ask_session_agent";
         if (a.delivery === undefined) a.delivery = "steer";
         if (
           typeof a.text !== "string" ||
@@ -131,8 +133,11 @@ export class Control {
           !["steer", "queue"].includes(a.delivery)
         )
           throw Error("Invalid request");
+        const request = lookup
+          ? `Question from this call. Answer without making changes. Use the relevant available sources directly, not just chat; for lists check all pages. Distinguish incomplete or unavailable results from empty ones. Start with a short spoken summary (include names for a list if possible), then give full details as useful.\n\n${a.text.trim()}`
+          : a.text;
         const sent = await d.send(
-          a.text,
+          request,
           a.delivery,
           call.call_id,
           async () => {
@@ -142,13 +147,19 @@ export class Control {
               ? `\n\nVoice context (saved in chat)\n${describe(excerpt)}`
               : "";
             const approved = await h.confirm(
-              `${a.delivery === "queue" ? "Queue for" : "Send to"} ${t.title}:\n${a.text}${detail}`,
+              `${a.delivery === "queue" ? "Queue for" : "Send to"} ${t.title}:\n${request}${detail}`,
             );
             if (approved) return { excerpt, current };
           },
         );
         if (!sent) return { cancelled: true };
         h.log(`Sent · ${t.title}`);
+        if (lookup)
+          return {
+            pending: true,
+            message:
+              "Question sent. The answer will appear in this conversation. Do not claim results, poll chat or resend. Wait for the agent reply.",
+          };
         return { sent: t.title, delivery: a.delivery };
       }
       default:

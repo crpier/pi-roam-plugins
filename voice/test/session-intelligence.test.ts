@@ -54,6 +54,7 @@ test("no cross-session tools, stale targeting arguments cannot redirect even a l
   for (const id of ["b", "viewed", "it", "default", null])
     for (const name of [
       "get_conversation",
+      "ask_session_agent",
       "send_request",
       "interrupt_thread",
       "get_session_status",
