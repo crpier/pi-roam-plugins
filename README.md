@@ -42,11 +42,10 @@ Run as the Pi owner, with the appropriate Pi selector if needed. Keep that folde
 | [scheduler](scheduler/) | One-off and repeating prompts across sessions |
 | [goal](goal/) | A goal with completion checks and automatic follow-ups |
 | [inline-widgets](inline-widgets/) | Responsive HTML visuals inside the transcript |
-| [compaction](compaction/) | Experimental cache-aware context compaction for supported providers |
 | [turn-stats](turn-stats/) | Duration, usage, rate, estimated cost and prompt cache warnings |
 | [macchiato](macchiato/) | Catppuccin Macchiato colors in dark mode |
 
-The standalone Scheduler is distinct from Raccoon's conversation-bound Automations. Avoid scheduling the same work in both. Goals, schedules, voice, transcription and compaction can incur extra usage. Check each plugin's README for behavior and limits.
+The standalone Scheduler is distinct from Raccoon's conversation-bound Automations. Avoid scheduling the same work in both. Goals, schedules, voice and transcription can incur extra usage. Check each plugin's README for behavior and limits.
 
 ## Plugin quality check
 

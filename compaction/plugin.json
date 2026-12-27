@@ -1,8 +1,0 @@
-{
-	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-	"name": "pi-roam-compaction",
-	"version": "0.1.0",
-	"title": "Cache-preserving compaction",
-	"description": "Reuse OpenAI prompt prefixes and consolidate engineering checkpoints during context compaction.",
-	"requires": ["pi.harness"]
-}
