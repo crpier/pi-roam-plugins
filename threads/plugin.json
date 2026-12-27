@@ -1,8 +1,8 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "crpier.threads",
-	"version": "0.5.1",
+	"version": "0.6.0",
 	"title": "Threads",
-	"description": "A sidebar that groups sessions into Inbox, Working, Snoozed and Settled.",
-	"requires": ["pi.coding", "pi.sessions"]
+	"description": "Organize the sidebar and spawn new threads from a person’s request.",
+	"requires": ["pi.coding", "pi.sessions", "pi.harness", "pi.agent-to-agent"]
 }

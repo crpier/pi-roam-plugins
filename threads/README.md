@@ -11,3 +11,9 @@ This fork is not the upstream npm package. Install from this directory. Disable 
 ## Optional page integration
 
 `crpier.threads.group-reader` v1 supplies a read-only React component (see `group-reader.ts`). Consumers such as Voice mount it with a stable `sink` ref. While the actionable request inbox is current, `sink.current(row, Date.now())` classifies the viewer's session selection row with the sidebar's `groupOf`. An absent reader means unknown, not Inbox. Reading does not settle, wake or pin a session.
+
+## Creating threads
+
+Ask the main agent to start a new thread, optionally with a self-contained task. `spawn_thread` uses the current workspace by default, or accepts `global` or a project workspace ID. It creates a new session using the requesting person’s Make permission and the destination’s model and location defaults. It does not copy conversation history, grant roles, or ask for elevation. Only runs with one identifiable person and no other placed input authors qualify. An agent, scheduled job or plugin acting alone cannot start a chain of threads.
+
+Shared siblings receive the brief through Pi’s Agent to agent broker; ask the new agent to send a result back or read its answer with the native tools. Existing network and inbox restrictions still apply. Private sources and moves across workspaces force private creation (requires Admin at the destination); private destination defaults also apply. Threads sends the initial private brief as the plugin after checking Send, not as the person. Private threads work independently; open them to see results. No task means the thread waits for input. If delivery is unconfirmed, check the returned session ID before retrying a message. Do not retry creation.

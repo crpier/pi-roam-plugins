@@ -1,3 +1,9 @@
+# Local releases
+
+## [0.6.0]
+
+- Add `spawn_thread` for creating a session and optionally starting a task from a person’s request.
+
 # Upstream history (not this fork’s releases)
 
 ## [0.5.1]
