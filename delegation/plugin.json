@@ -1,0 +1,7 @@
+{
+	"name": "crpier.delegation",
+	"version": "0.1.0",
+	"title": "Delegation spike",
+	"description": "Test-only bounded delegation in a single session.",
+	"requires": ["pi.harness", "pi.sessions"]
+}
