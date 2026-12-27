@@ -1,7 +1,7 @@
 {
 	"name": "@crpier/pi-roam-subagent-status",
 	"private": true,
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"type": "module",
 	"peerDependencies": {
 		"@earendil-works/pi-roam": "^1.10.0",

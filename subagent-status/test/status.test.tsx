@@ -14,6 +14,7 @@ import {
 import { OpenConversationProvider } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
 import { userEvent } from "@testing-library/user-event";
+import { Profiler } from "react";
 import { AnswerTime } from "../contract.ts";
 import { SubagentsBarView } from "../subagents-bar.tsx";
 import { agentOf, agentsStandIn, withSubagents } from "./agent-stand-in.ts";
@@ -73,13 +74,16 @@ it("corrects ten stale rows but leaves a new child and a busy child running", as
 	);
 	try {
 		let opened = "";
+		const commits: string[] = [];
 		page.render(
 			<OpenConversationProvider
 				value={(key) => {
 					opened = key;
 				}}
 			>
-				<SubagentsBarView session={session} />
+				<Profiler id="subagents" onRender={(_, phase) => commits.push(phase)}>
+					<SubagentsBarView session={session} />
+				</Profiler>
 			</OpenConversationProvider>,
 		);
 		await waitFor(
@@ -87,6 +91,28 @@ it("corrects ten stale rows but leaves a new child and a busy child running", as
 			{ timeout: 3500 },
 		);
 		assert.equal(probes.size, 11);
+		assert.ok(!commits.includes("nested-update"), `Recovery scheduled a nested React update: ${commits.join(", ")}`);
+		// Removing and re-adding the ambiguous holds must not feed state back into the bar.
+		const summary = () =>
+			document.querySelector("[data-subagents-summary]")?.getAttribute("data-subagents-summary-state");
+		for (let cycle = 0; cycle < 12; cycle++) {
+			const before = commits.length;
+			lists.report(rows.map((row) => ({ ...row, run: { kind: "idle" }, lastActivityAt: ids.epochMs(45678) })));
+			await waitFor(() => assert.equal(summary(), "resting"), { timeout: 1000 });
+			lists.report(
+				rows.map((row) => ({
+					...row,
+					run: Number(row.conversation) === 16 ? { kind: "busy" } : { kind: "idle" },
+					lastActivityAt: Number(row.conversation) <= 12 ? ids.epochMs(0) : row.lastActivityAt,
+				})),
+			);
+			await waitFor(() =>
+				assert.equal(document.querySelector('[data-subagents-count="running"]')?.textContent, "2 running"),
+			);
+			// useHeldEach can commit again when its lease set changes. Bound the work per pair of
+			// reports, not the total number of nested phases over independent input events.
+			assert.ok(commits.length - before <= 8, commits.slice(before).join(", "));
+		}
 		const user = userEvent.setup();
 		await user.click(document.querySelector<HTMLElement>("[data-subagents-summary]")!);
 		await waitFor(() =>
