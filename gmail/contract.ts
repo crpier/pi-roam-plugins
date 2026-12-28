@@ -1,3 +1,5 @@
+import { setupContract } from "./review-contract.ts";
+import { method, str } from "@earendil-works/pi-roam/v1";
 import { gmail } from "./plugin.ts";
 export { gmail };
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
@@ -17,22 +19,5 @@ export const Gmail = gmail.thing("tools", {
   },
 });
 
-import { method, obj, str, Server } from "@earendil-works/pi-roam/v1";
-export const accountSetup = gmail.remote("setup", {
-  version: 1,
-  params: {},
-  hostAddress: () => Server(),
-  admission: obj({}),
-  state: {},
-  methods: {
-    configure: method(
-      obj({
-        action: str({ max: 16 }),
-        slot: str({ max: 16 }),
-        value: str({ max: 16384 }),
-      }),
-      str(),
-    ),
-  },
-});
+export const accountSetup = setupContract(gmail);
 export { gmail as integration, Gmail as Tools };

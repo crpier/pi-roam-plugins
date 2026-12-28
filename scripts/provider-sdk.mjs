@@ -4,14 +4,26 @@ import { resolve } from "node:path";
 const root = resolve(import.meta.dirname, "..");
 const common = ["access", "owner", "http", "auth"];
 const google = [...common, "google-auth", "google"];
-const targets = { gmail: google, calendar: google, transcripts: common };
+const reviewed = [
+  "review",
+  "review-contract",
+  "review-server",
+  "review-worker",
+  "review-web.tsx",
+];
+const targets = {
+  gmail: [...google, ...reviewed],
+  calendar: google,
+  transcripts: common,
+};
 const write = process.argv[2] === "--write";
 if (process.argv.length !== (write ? 3 : 2))
   throw Error("Usage: node scripts/provider-sdk.mjs [--write]");
 for (const [dir, names] of Object.entries(targets)) {
   for (const name of names) {
-    const source = `provider-sdk/${name}.ts`;
-    const dest = `${dir}/${name}.ts`;
+    const filename = name.endsWith(".tsx") ? name : `${name}.ts`;
+    const source = `provider-sdk/${filename}`;
+    const dest = `${dir}/${filename}`;
     const expected =
       `// Generated from ${source} by scripts/provider-sdk.mjs. Edit the source.\n` +
       readFileSync(resolve(root, source), "utf8");

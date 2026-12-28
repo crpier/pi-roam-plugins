@@ -55,3 +55,26 @@ export function decision(slot: string, op: unknown, rules: unknown) {
 export function allowed(slot: string, op: unknown, rules: unknown) {
   return decision(slot, op, rules) === "allow";
 }
+
+export const operations = [
+  "status",
+  "labelStatus",
+  "ids",
+  "search",
+  "labels",
+  "thread",
+  "read",
+  "archive",
+  "label",
+  "unlabel",
+  "file",
+  "draft",
+  "create",
+  "rename",
+];
+export const successStatuses = [
+  "connected",
+  "updated",
+  "ready",
+  "draft_created",
+];

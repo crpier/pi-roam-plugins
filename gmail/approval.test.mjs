@@ -33,7 +33,8 @@ test("Ask cannot be combined with Allow or cross grant boundaries", () => {
 test("only the bound caller can claim once and only the owner can approve", () => {
   const store = reviews(5000),
     scope = { person: "owner", workspace: "chat", thing: "tools" };
-  const open = () => store.open(scope, "{}", { revision: "v", token: "fake" });
+  const open = () =>
+    store.open(scope, "{}", { thing: "fixture", revision: "v", token: "fake" });
   const ticket = open();
   assert.equal(store.preview(ticket, "other"), null);
   assert.equal(
@@ -59,7 +60,11 @@ test("a late answer cannot recover an expired preview", (t) => {
   t.mock.method(Date, "now", () => now);
   const store = reviews(5000),
     scope = { person: "owner", workspace: "chat", thing: "tools" };
-  const ticket = store.open(scope, "{}", { revision: "v", token: "fake" });
+  const ticket = store.open(scope, "{}", {
+    thing: "fixture",
+    revision: "v",
+    token: "fake",
+  });
   const { confirmation } = store.preview(ticket, "owner");
   store.claim(ticket, scope);
   now += 5001;

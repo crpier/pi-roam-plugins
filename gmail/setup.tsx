@@ -1,3 +1,4 @@
+import { Activity } from "./approval-form.tsx";
 import { useEffect, useRef, useState } from "react";
 import {
   useMe,
@@ -229,58 +230,5 @@ function Permissions({ slot }: { slot: string }) {
           </label>
         ))}
     </div>
-  );
-}
-
-type Entry = {
-  id: string;
-  at: number;
-  operation: string;
-  rule: string;
-  outcome: string;
-};
-function Activity() {
-  const state = useHeld(accountSetup, {}, [] as const);
-  const held = state.kind === "ready" ? state.held : undefined;
-  const { run, pending } = useAction(held);
-  const [entries, set] = useState<Entry[] | null>();
-  async function refresh() {
-    if (!held) return;
-    try {
-      const r = await run((c) =>
-        held.plain.configure({ action: "activity", slot: "", value: "" }, c),
-      );
-      set(r.kind === "done" ? JSON.parse(r.value) : null);
-    } catch {
-      set(null);
-    }
-  }
-  return (
-    <section style={{ marginBlock: 16 }}>
-      <button disabled={pending || !held} onClick={() => void refresh()}>
-        {entries ? "Refresh activity" : "Show recent activity"}
-      </button>
-      {entries === null && <p role="alert">Could not load activity.</p>}
-      {entries && (
-        <>
-          <p>
-            {entries.length
-              ? "Last 50 calls. No message content."
-              : "No calls yet."}
-          </p>
-          <div style={{ maxHeight: 280, overflow: "auto" }}>
-            {entries.map((e) => (
-              <p key={e.id}>
-                <strong>
-                  {e.operation} · {e.outcome.replaceAll("_", " ")}
-                </strong>
-                <br />
-                {new Date(e.at).toLocaleString()} · {e.rule}
-              </p>
-            ))}
-          </div>
-        </>
-      )}
-    </section>
   );
 }

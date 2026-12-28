@@ -1,6 +1,7 @@
 import { change } from "./batch.ts";
 import { Consent } from "./approval.ts";
-import { chord, raiseAsAgents } from "@earendil-works/pi-roam/v1/worker";
+import { requestChange } from "./review-worker.ts";
+import { chord } from "@earendil-works/pi-roam/v1/worker";
 import {
   agentTool,
   defineFacet,
@@ -107,24 +108,13 @@ function part(
           const data = await change(
             input,
             () => check(context),
-            async (x) => {
-              const result = await read(
-                { ...x, batch: (input.ids?.length ?? 0) > 1 },
-                context,
-              );
-              const next = JSON.parse(result);
-              if (next.status !== "ask") return result;
-              const { request } = await raiseAsAgents(
+            (x) =>
+              requestChange(
                 Consent,
-                {
-                  input: { ticket: next.ticket },
-                  to: [next.person],
-                  why: "Review the exact change. Approval applies once.",
-                },
+                { ...x, batch: (input.ids?.length ?? 0) > 1 },
+                read,
                 context,
-              );
-              return read({ resume: next.ticket, request }, context);
-            },
+              ),
           );
           if (!(await check(context))) throw forbidden(blocked);
           return answered({ data });

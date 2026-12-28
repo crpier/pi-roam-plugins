@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { Consent, lifetime } from "./approval.ts";
-import { reviews, operations, outcomeOf } from "./review.ts";
-import { decision, validRules } from "./policy.ts";
+import { Consent } from "./approval.ts";
+import { recent, reviewFlow } from "./review.ts";
+import { lifetime } from "./review-contract.ts";
+import {
+  activityMethod,
+  activityTable,
+  waitForReview,
+} from "./review-server.ts";
+import { decision, operations, successStatuses, validRules } from "./policy.ts";
 import {
   defineFacet,
-  withAbortSignal,
-  int,
-  type RequestId,
   PersonId,
   ThingId,
   str,
@@ -23,7 +26,6 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import {
   admitOwner,
-  RequestOutcomeOf,
   serveRequestTypes,
   OneThing,
   thingServer,
@@ -67,26 +69,12 @@ const Rules = integration.table("permissions", {
   },
   key: ["person", "slot"],
 });
-const entry = obj({
-  id: str(),
-  at: int(),
-  operation: str(),
-  rule: str(),
-  outcome: str(),
-});
-const Activity = integration.table("activity", {
-  version: 1,
-  columns: { person: PersonId, entries: json(arr(entry), { version: 1 }) },
-  key: ["person"],
-});
+const Activity = activityTable(integration);
 const Index = integration.local("index", {
   version: 3,
   params: {},
   members: {
-    activity: method(
-      obj({ person: PersonId, line: union([entry, nul()]) }),
-      arr(entry),
-    ),
+    activity: activityMethod,
     policy: method(
       obj({
         person: PersonId,
@@ -113,7 +101,12 @@ function ordered(off: string[]) {
 }
 export default defineFacet((host, facet) => {
   serveRequestTypes(facet, [Consent]);
-  const review = reviews(lifetime);
+  const review = reviewFlow({
+    lifetime,
+    operations,
+    successStatuses,
+    defaultOperation: "status",
+  });
   thingServer(host, Account, { implement: () => ({}) });
   host.serve(
     Index,
@@ -126,9 +119,7 @@ export default defineFacet((host, facet) => {
           self.tx(async (tx) => {
             const before = (await tx.get(history, { person }))?.entries ?? [];
             if (!line) return before;
-            const entries = [line, ...before.filter((r) => r.id !== line.id)]
-              .sort((a, b) => b.at - a.at)
-              .slice(0, 50);
+            const entries = recent(before, line);
             tx.put(history, { person, entries });
             return entries;
           }, ctx),
@@ -297,131 +288,42 @@ export default defineFacet((host, facet) => {
             (await sessionOwner(workspace, ctx));
           const person = await check();
           if (!person) throw forbidden("Owner-only session required");
-          const scope = { person, workspace, thing };
-          const envelope = JSON.parse(raw);
-          const ticket =
-            typeof envelope.resume === "string" ? envelope.resume : undefined;
-          const proposal = ticket ? review.claim(ticket, scope) : undefined;
-          if (ticket && !proposal)
-            return JSON.stringify({ status: "review_unavailable" });
-          const input = proposal ? JSON.parse(proposal.raw) : envelope;
-          const batch = input.batch === true;
-          delete input.batch;
-          const slot = slotFor(input);
-          const ref = await index.read({ person, slot }, ctx);
-          const rule = decision(slot, input.op, ref?.rules ?? []);
-          const op = input.op === undefined ? "status" : input.op;
-          const operation = operations.includes(op) ? op : "unsupported";
-          const line = {
-            id: ticket || randomUUID(),
-            at: Date.now(),
-            operation,
-            rule: proposal ? "ask" : rule,
-          };
-          const log = async (outcome: string) => {
-            await index.activity({ person, line: { ...line, outcome } }, ctx);
-          };
-          let dispatched = false;
-          const perform = async (): Promise<string> => {
-            const status = (status: string) => JSON.stringify({ status });
-            if (
-              !ref ||
-              ref.thing !== (await until(account.thing, (id) => id !== "", ctx))
-            )
-              return status("not_connected");
-            if (rule === "never") return status("permission_denied");
-            if (proposal && ticket) {
+          const result = await review.run(raw, {
+            scope: { person, workspace, thing },
+            authorized: async () => (await check()) === person,
+            lookup: async (input) => {
+              const slot = slotFor(input);
+              const ref = await index.read({ person, slot }, ctx);
               if (
-                rule !== "ask" ||
-                proposal.token !== ref.token ||
-                proposal.revision !== ref.revision
+                !ref ||
+                ref.thing !==
+                  (await until(account.thing, (id) => id !== "", ctx))
               )
-                return status("permission_denied");
-              const request = envelope.request as RequestId;
-              const deadline = AbortSignal.timeout(
-                Math.max(1, proposal.expires - Date.now()),
-              );
-              const wait = withAbortSignal(
-                ctx.abortSignal
-                  ? AbortSignal.any([ctx.abortSignal, deadline])
-                  : deadline,
+                return null;
+              return { ...ref, rule: decision(slot, input.op, ref.rules) };
+            },
+            wait: (request, expires) => waitForReview(ctx, request, expires),
+            record: async (line) => {
+              await index.activity({ person, line }, ctx);
+            },
+            dispatch: async (input, ref, beforeWrite) => {
+              const timeout = AbortSignal.timeout(60000);
+              return withSecret(
+                vault,
+                { thing: ref.thing, token: ref.token },
+                (bytes) =>
+                  execute(
+                    input,
+                    new TextDecoder().decode(bytes),
+                    ctx.abortSignal
+                      ? AbortSignal.any([ctx.abortSignal, timeout])
+                      : timeout,
+                    beforeWrite,
+                  ),
                 ctx,
               );
-              const outcome = await until(
-                (await ctx.get(RequestOutcomeOf, { request })).outcome,
-                (o) => o.kind !== "open",
-                wait,
-              );
-              if (!review.settle(ticket, outcome))
-                return status(
-                  outcome.kind === "expired" ? "expired" : "declined",
-                );
-            } else if (rule === "ask") {
-              if (batch) return status("batch_requires_single");
-              const id = review.open(scope, JSON.stringify(input), ref);
-              line.id = id;
-              return JSON.stringify({ status: "ask", ticket: id, person });
-            }
-            // The grant is for a single provider mutation, not every RPC a handler might issue.
-            const permitted = async () => {
-              if (proposal && Date.now() >= proposal.expires) return false;
-              if ((await check()) !== person) return false;
-              const live = await index.read({ person, slot }, ctx);
-              return (
-                live?.thing === ref.thing &&
-                live.token === ref.token &&
-                live.revision === ref.revision &&
-                decision(slot, input.op, live.rules) === rule
-              );
-            };
-            if (!(await permitted())) return status("permission_denied");
-            await log("unconfirmed");
-            dispatched = true;
-            let used = false;
-            const beforeWrite = async () => {
-              if (used) return false;
-              used = true;
-              return permitted();
-            };
-            const timeout = AbortSignal.timeout(60000);
-            return withSecret(
-              vault,
-              { thing: ref.thing, token: ref.token },
-              (bytes) =>
-                execute(
-                  input,
-                  new TextDecoder().decode(bytes),
-                  ctx.abortSignal
-                    ? AbortSignal.any([ctx.abortSignal, timeout])
-                    : timeout,
-                  beforeWrite,
-                ),
-              ctx,
-            );
-          };
-          let result: string;
-          try {
-            result = await perform();
-            if (result.length > 32000) throw Error();
-            await log(
-              JSON.parse(result).status === "ask"
-                ? "requested"
-                : outcomeOf(result),
-            );
-          } catch {
-            const status = dispatched
-              ? "uncertain"
-              : proposal && Date.now() >= proposal.expires
-                ? "expired"
-                : "review_unavailable";
-            result = JSON.stringify({
-              status,
-              error: "Do not retry automatically.",
-            });
-            await log(status).catch(() => {});
-          } finally {
-            if (ticket) review.remove(ticket);
-          }
+            },
+          });
           if ((await check()) !== person)
             throw forbidden(
               "Access changed. Verify any changes before retrying.",

@@ -99,7 +99,7 @@ for (const path of globSync('../plugins/*/plugin.json', {cwd: sdk})) known.add(j
 const requires = new Map();
 const jobs = [
   ['.', process.execPath, 'scripts/provider-sdk.mjs'],
-  ['.', process.execPath, '--test', 'provider-sdk/provider.test.mjs'],
+  ['.', process.execPath, '--test', 'provider-sdk/provider.test.mjs', 'provider-sdk/review.test.mjs'],
 ];
 for (const dir of plugins) {
   jobs.push([dir, 'pi-roam', 'plugin', 'check', '.'], [dir, process.execPath, join(dirname(lib), 'tsc.js'), '--noEmit', '-p', '.']);

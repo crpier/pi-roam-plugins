@@ -6,7 +6,7 @@ export const slotFor = (r: Row) =>
   ["create", "rename", "labelStatus"].includes(r.op) ? "labels" : "mail";
 const { configure, run } = googleProvider({
   service: "gmail",
-  version: "0.5.0",
+  version: "0.5.1",
   port,
   slots,
   tools: {
