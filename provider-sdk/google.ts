@@ -71,11 +71,7 @@ export function googleProvider(config: {
             throw new Failure("interaction_required");
           if (event.id !== id) continue;
           if (event.error)
-            throw new GoogleFailure(
-              "mcp_error",
-              "mcp." + method,
-              event.error.data?.error ?? event.error.data ?? event.error,
-            );
+            throw new GoogleFailure("mcp_error", "mcp." + method, event.error);
           check(event.result, "mcp_error");
           return event.result;
         }

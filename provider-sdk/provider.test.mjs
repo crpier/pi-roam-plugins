@@ -306,6 +306,23 @@ test("safe Google diagnostics distinguish refresh, discovery, and call failures 
     body = malformed;
     assert.equal(await check(), "mcp.tools/list · http_403");
   }
+  body =
+    "data: " +
+    JSON.stringify({ error: { data: { error }, message: "private" } }) +
+    "\n\n";
+  assert.match(await check(), /^mcp.tools\/list · http_403 · SERVICE_DISABLED/);
+  body = JSON.stringify({
+    error: { message: "Access blocked by administrator: private@example.com" },
+  });
+  assert.equal(
+    await check(),
+    "mcp.tools/list · http_403 · Possible cause: ADMIN_POLICY",
+  );
+  body = "Please accept the terms of service: private@example.com";
+  assert.equal(
+    await check(),
+    "mcp.tools/list · http_403 · Possible cause: TERMS_REQUIREMENT",
+  );
   failAt = "rpc";
   assert.match(
     await check(),

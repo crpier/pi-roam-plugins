@@ -12,7 +12,7 @@ const reads = [
   writes = ["create_event", "update_event"];
 const { configure, run, testConnection } = googleProvider({
   service: "calendar",
-  version: "0.4.1",
+  version: "0.4.2",
   port,
   slots,
   tools: {

@@ -44,24 +44,68 @@ const services = new Set([
   "gmail.googleapis.com",
   "calendar.googleapis.com",
 ]);
+// Some gateways wrap Google RPC errors in JSON-RPC data. Match only fixed
+// categories, never surface the matching text or an arbitrary upstream code.
+const patterns: [RegExp, string][] = [
+  [
+    /has not been used in project|api (?:has been |is )?disabled|service is disabled/i,
+    "API_ENABLEMENT",
+  ],
+  [
+    /insufficient authentication scopes|insufficient oauth scopes/i,
+    "SCOPE_REQUIREMENT",
+  ],
+  [/terms of service|terms of use|accept.{0,30}terms/i, "TERMS_REQUIREMENT"],
+  [
+    /administrator|admin policy|organization policy|domain policy/i,
+    "ADMIN_POLICY",
+  ],
+  [
+    /not (?:available|supported) (?:in|for) (?:this|your) (?:region|country)/i,
+    "REGION_RESTRICTION",
+  ],
+  [
+    /not (?:available|supported) for (?:this|your|consumer|personal)|not eligible|workspace (?:account|subscription) (?:is )?required/i,
+    "ACCOUNT_ELIGIBILITY",
+  ],
+  [
+    /not (?:allowlisted|whitelisted)|allowlist|early access program/i,
+    "LIMITED_ACCESS",
+  ],
+  [
+    /permission denied|does not have permission|permission_denied/i,
+    "PERMISSION_DENIED",
+  ],
+];
 function classify(error: any) {
-  const details = Array.isArray(error?.details) ? error.details : [];
+  const layers = [error?.data?.error, error?.data, error];
+  const details = layers.flatMap((e) =>
+    Array.isArray(e) ? e : Array.isArray(e?.details) ? e.details : [e],
+  );
   const info = details.find(
-    (d: any) =>
+    (d) =>
       d?.["@type"] === "type.googleapis.com/google.rpc.ErrorInfo" &&
       hints.has(d.reason),
   );
   const reason = [
     info?.reason,
-    error?.errors?.[0]?.reason,
-    error?.status,
-    error,
+    ...layers.flatMap((e) => [e?.reason, e?.errors?.[0]?.reason, e?.status, e]),
   ].find((r) => hints.has(r));
   const service = info?.metadata?.service;
+  const messages = layers
+    .map((e) => (typeof e === "string" ? e : e?.message))
+    .filter((m) => typeof m === "string")
+    .join(" ")
+    .slice(0, 16384);
+  const category =
+    !reason || reason === "PERMISSION_DENIED"
+      ? patterns.find(([re]) => re.test(messages))?.[1]
+      : undefined;
   return {
     reason,
     hint: hints.get(reason),
     service: services.has(service) ? service : undefined,
+    category: category === reason ? undefined : category,
   };
 }
 export class GoogleFailure extends Failure {
@@ -80,6 +124,7 @@ export function describe(
     status,
     diagnostic?.reason,
     diagnostic?.service,
+    diagnostic?.category && `Possible cause: ${diagnostic.category}`,
     diagnostic?.hint,
   ]
     .filter(Boolean)
@@ -94,9 +139,11 @@ export function googleRequest(
   return bounded(url, init, signal, 12000, (status, body) => {
     let error: unknown;
     try {
-      error = JSON.parse(body)?.error;
+      const data = body.split(/\r?\n/).find((line) => line.startsWith("data:"));
+      const envelope = JSON.parse(data ? data.slice(5) : body);
+      error = envelope?.error ?? envelope;
     } catch {
-      /* Non-JSON, oversized or interrupted error. */
+      error = { message: body }; // Only fixed classifications, including plain-text failures.
     }
     return new GoogleFailure(status, stage, error);
   });
