@@ -16,7 +16,7 @@ import { youtube, YouTube, switches, setup } from "./contract.ts";
 import { sessionOwner } from "./owner.ts";
 import { activityTable, activityMethod } from "./review-server.ts";
 import { recent } from "./review.ts";
-import { feeds, feedFor, summarize } from "./feeds.ts";
+import { feeds, feedFor, syncStatus } from "./feeds.ts";
 import { reader } from "./read.ts";
 const flags = youtube.thingValue(YouTube, "switches", switchesValue(switches));
 const Activity = activityTable(youtube);
@@ -38,6 +38,7 @@ const Index = youtube.local("index", {
 });
 export default defineFacet((host) => {
   const query = reader("/run/raccoon-youtube.sock");
+  const projections = syncStatus(query);
   host.serve(
     Index,
     (_, self) => {
@@ -85,22 +86,15 @@ export default defineFacet((host) => {
         index = self.get(Index, {});
       return {
         status: async (_, ctx) => {
-          const timeout = AbortSignal.timeout(12000);
-          const signal = ctx.abortSignal
-            ? AbortSignal.any([ctx.abortSignal, timeout])
-            : timeout;
+          const summaries = await projections();
+          ctx.abortSignal?.throwIfAborted();
           const results = [];
-          for (const feed of feeds) {
-            const raw = await query(
-              { view: feed.id },
-              async () => {},
-              signal,
-            ).catch(() => "{}");
+          for (const [i, feed] of feeds.entries()) {
             const policy = await index.policy(
               { person, feed: feed.id, mode: "read", revision: "" },
               ctx,
             );
-            results.push({ ...summarize(feed, raw), ...policy });
+            results.push({ ...summaries[i], ...policy });
           }
           return JSON.stringify(results);
         },

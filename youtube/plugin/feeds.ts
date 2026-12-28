@@ -88,3 +88,27 @@ export function summarize(feed: Feed, raw: string) {
     return unavailable;
   }
 }
+// The socket activates a sandbox for each projection. Switching from Accounts
+// to the standalone panel must not close a running reader's stdout. Share only
+// in-flight aggregate projections; never persist results or share policy state.
+export function syncStatus(
+  query: ReturnType<typeof import("./read.ts").reader>,
+) {
+  async function collect() {
+    const results = [];
+    for (const feed of feeds) {
+      const raw = await query(
+        { view: feed.id },
+        async () => {},
+        AbortSignal.timeout(30000),
+      ).catch(() => "{}");
+      results.push(summarize(feed, raw));
+    }
+    return results;
+  }
+  let inFlight: ReturnType<typeof collect> | undefined;
+  return () =>
+    (inFlight ??= collect().finally(() => {
+      inFlight = undefined;
+    }));
+}

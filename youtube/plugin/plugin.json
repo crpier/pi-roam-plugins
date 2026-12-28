@@ -3,5 +3,5 @@
   "title": "YouTube",
   "description": "Owner-only YouTube reads. Check effective sharing, not the Private flag.",
   "requires": ["pi.harness", "pi.preferences", "pi.sessions"],
-  "version": "0.5.0"
+  "version": "0.5.1"
 }

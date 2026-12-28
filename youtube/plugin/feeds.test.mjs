@@ -132,3 +132,17 @@ test("standalone YouTube: owner feed permissions, activity privacy and scheduled
     await rm(dir, { recursive: true, force: true });
   }
 });
+import { syncStatus } from "./feeds.ts";
+test("panel navigation shares only in-flight aggregate projections", async () => {
+  const calls = [];
+  const status = syncStatus(async ({ view }) => {
+    calls.push(view);
+    return "{}";
+  });
+  const a = status();
+  assert.equal(status(), a);
+  await a;
+  assert.deepEqual(calls, ["status", "catalog", "likes_status"]);
+  await status();
+  assert.equal(calls.length, 6);
+});
