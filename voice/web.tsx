@@ -488,6 +488,9 @@ function Panel() {
         log.trace("feed.timeout");
         throw Error("Feed unavailable");
       },
+      endCall() {
+        if (control.current === c) end();
+      },
       confirm(prompt) {
         if (handsFree && /^(Send to |Queue for )/.test(prompt)) {
           log.trace("confirmation.answer", { reason: "automatic" });

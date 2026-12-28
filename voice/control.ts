@@ -11,6 +11,7 @@ export type Host = {
   channel(): Promise<Channel>;
   confirm(prompt: string): Promise<boolean>;
   log(line: string): void;
+  endCall?(): void;
   trace?: Trace;
   handoff?(): Excerpt | undefined;
   task?(session: string, request: string): void;
@@ -111,6 +112,11 @@ export class Control {
     switch (call.name) {
       case "get_session_status":
         return { title: t.title, status: t.status ?? "unknown" };
+      case "end_call":
+        if (!call.call_id?.trim() || !current() || !h.endCall)
+          return { cancelled: true };
+        h.endCall();
+        return { ended: true };
       case "interrupt_thread": {
         if (!(await h.confirm("Stop work in " + t.title + "?")))
           return { cancelled: true };

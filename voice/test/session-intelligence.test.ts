@@ -56,6 +56,7 @@ test("no cross-session tools, stale targeting arguments cannot redirect even a l
       "get_conversation",
       "ask_session_agent",
       "send_request",
+      "end_call",
       "interrupt_thread",
       "get_session_status",
     ])

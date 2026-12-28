@@ -50,6 +50,8 @@ for (const engine of ["live", "realtime"] as const) {
     assert.equal(session.model, live ? "gpt-live-1.1" : "gpt-realtime-2.1");
     const backend = live ? session.delegation.responses : session;
     for (const prompt of [session.instructions, backend.instructions]) {
+      assert.match(prompt, /end_call/);
+      assert.match(prompt, /stop speaking, not disconnect/);
       assert.match(prompt, /ask_session_agent/);
       assert.match(prompt, /Never infer absence/);
       assert.match(prompt, /synthetic turn/);
@@ -68,6 +70,7 @@ for (const engine of ["live", "realtime"] as const) {
         "repeat_reading",
         "ask_session_agent",
         "send_request",
+        "end_call",
         "interrupt_thread",
       ],
     );
@@ -204,3 +207,42 @@ test("a stale confirmation cannot send after hangup or permission removal", asyn
     assert.equal(n, 0);
   }
 });
+for (const engine of ["live", "realtime"] as const)
+  test(`${engine}: only a current hang-up ends the call without stopping agent work or resuming speech`, async () => {
+    let ends = 0;
+    const control = new Control({
+      thread: () => ({ id: "s", title: "Current" }),
+      log() {},
+      channel: async () => assert.fail(),
+      confirm: async () => assert.fail(),
+      endCall() {
+        ends++;
+        p.close();
+        control.close();
+      },
+    });
+    const p = new Protocol(engine, () => assert.fail(), {
+      execute: (call, current) => control.execute(call, current),
+      caption() {},
+      ready() {},
+      error: assert.fail,
+    });
+    const hang = { ...item, name: "end_call" };
+    await control.execute(hang, () => false);
+    assert.equal(ends, 0);
+    const live = engine === "live";
+    const event = (e: object) =>
+      p.accept(
+        JSON.stringify(
+          live ? { type: "response.event", delegation_id: "d", event: e } : e,
+        ),
+      );
+    event({ type: "response.created", response: { id: "r" } });
+    event({ type: "response.output_item.done", response_id: "r", item: hang });
+    event({
+      type: live ? "response.completed" : "response.done",
+      response: { id: "r", status: "completed", output: live ? [] : [hang] },
+    });
+    await p.settled();
+    assert.equal(ends, 1);
+  });

@@ -1,3 +1,4 @@
+import { keepAwake } from "./awake.ts";
 import { recovery } from "./recovery.ts";
 import { micConstraints, routeOutput } from "./devices.ts";
 import { setActivity } from "./conversation.ts";
@@ -12,6 +13,7 @@ export function startCall(
   broker: Broker,
   h: Handlers & { resumed?(): void; replacing?(): void; ended?(): void },
 ) {
+  let releaseScreen: (() => void) | undefined;
   let stopped = false,
     muted = false,
     reconnecting = false,
@@ -51,6 +53,7 @@ export function startCall(
   function close() {
     if (stopped) return;
     stopped = true;
+    releaseScreen?.();
     policy.stop();
     connection?.close();
     setActivity("idle");
@@ -74,6 +77,9 @@ export function startCall(
         ...h,
         error: fail,
         ready() {
+          if (stopped) return;
+          if (typeof document !== "undefined")
+            releaseScreen ??= keepAwake(document, navigator.wakeLock);
           reconnecting = false;
           setActivity("listening");
           h.ready();

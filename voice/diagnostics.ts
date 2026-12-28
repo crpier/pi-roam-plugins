@@ -132,6 +132,7 @@ const tools = [
   "repeat_reading",
   "ask_session_agent",
   "send_request",
+  "end_call",
   "interrupt_thread",
 ] as const;
 const metrics = [

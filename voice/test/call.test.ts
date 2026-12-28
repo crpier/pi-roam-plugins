@@ -14,6 +14,8 @@ for (const engine of ["live", "realtime"] as const) {
     const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
     let connected = false,
       closed = false;
+    let locks = 0,
+      releases = 0;
     const offers: boolean[] = [];
     const messages: string[] = [];
     const channel = {
@@ -61,7 +63,22 @@ for (const engine of ["live", "realtime"] as const) {
         pause() {}
       },
       RTCPeerConnection: Peer,
-      navigator: { mediaDevices: { getUserMedia: async () => stream } },
+      document: Object.assign(new EventTarget(), {
+        visibilityState: "visible",
+      }),
+      navigator: {
+        mediaDevices: { getUserMedia: async () => stream },
+        wakeLock: {
+          request: async () => {
+            locks++;
+            return {
+              release: async () => {
+                releases++;
+              },
+            };
+          },
+        },
+      },
     })) {
       const old = Object.getOwnPropertyDescriptor(globalThis, key);
       Object.defineProperty(globalThis, key, { configurable: true, value });
@@ -89,6 +106,7 @@ for (const engine of ["live", "realtime"] as const) {
     );
     await tick();
     assert.ok(connected);
+    assert.equal(locks, 1);
     assert.deepEqual(offers, [false]);
     assert.doesNotMatch(messages.join(" "), /instructions/);
     call.mute(true);
@@ -114,6 +132,8 @@ for (const engine of ["live", "realtime"] as const) {
     assert.equal(peers.length, 2);
     call.close();
     assert.ok(closed && track.stopped);
+    assert.equal(locks, 1);
+    assert.equal(releases, 1);
     assert.equal(channel.readyState, "closed");
   });
 }
