@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { allowed, validRules } from "./policy.ts";
 import {
   defineFacet,
   PersonId,
@@ -10,6 +12,7 @@ import {
   nul,
   union,
   arr,
+  json,
   forbidden,
   type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
@@ -36,16 +39,35 @@ const Account = integration.thing("account", {
   ticks: {},
 });
 const binding = obj({ person: PersonId, slot: str() });
-const ref = obj({ thing: ThingId, token: str() });
+const ref = obj({ thing: ThingId, token: str(), rules: arr(str()) });
 const Keys = integration.table("keys", {
   version: 1,
   columns: { person: PersonId, slot: str(), thing: ThingId, token: str() },
   key: ["person", "slot"],
 });
-const Index = integration.local("index", {
+const Rules = integration.table("permissions", {
   version: 1,
+  columns: {
+    person: PersonId,
+    slot: str(),
+    revision: str(),
+    rules: json(arr(str()), { version: 1 }),
+  },
+  key: ["person", "slot"],
+});
+const Index = integration.local("index", {
+  version: 2,
   params: {},
   members: {
+    policy: method(
+      obj({
+        person: PersonId,
+        slot: str(),
+        revision: str(),
+        rules: arr(str()),
+      }),
+      obj({ revision: str(), rules: arr(str()) }),
+    ),
     read: method(binding, union([ref, nul()])),
     select: method(
       obj({
@@ -66,12 +88,37 @@ export default defineFacet((host) => {
   host.serve(
     Index,
     (_, self) => {
-      const keys = self.table(Keys);
+      const keys = self.table(Keys),
+        permissions = self.table(Rules);
       return {
+        policy: ({ person, slot, revision, rules }, ctx) =>
+          self.tx(async (tx) => {
+            const key = { person, slot };
+            const prev = await tx.get(permissions, key);
+            if (
+              revision &&
+              (!prev || revision !== prev.revision || !validRules(slot, rules))
+            )
+              throw forbidden("Refresh permissions");
+            if (!revision && prev)
+              return { revision: prev.revision, rules: prev.rules };
+            const next = {
+              revision: randomUUID(),
+              rules: revision ? rules : [],
+            };
+            tx.put(permissions, { ...key, ...next });
+            return next;
+          }, ctx),
         read: (input, ctx) =>
           self.tx(async (tx) => {
             const r = await tx.get(keys, input);
-            return r ? { thing: r.thing, token: r.token } : null;
+            if (!r) return null;
+            const policy = await tx.get(permissions, input);
+            return {
+              thing: r.thing,
+              token: r.token,
+              rules: policy?.rules ?? [],
+            };
           }, ctx),
         select: ({ person, slot, thing, token }, ctx) =>
           self.tx(async (tx) => {
@@ -79,6 +126,7 @@ export default defineFacet((host) => {
             for await (const r of tx.rows(keys, query(Keys)))
               if (r.thing === thing && (r.person !== person || r.slot !== slot))
                 keep.push(r.token);
+            tx.delete(permissions, { person, slot });
             if (token === null) tx.delete(keys, { person, slot });
             else {
               tx.put(keys, { person, slot, thing, token });
@@ -115,6 +163,21 @@ export default defineFacet((host) => {
               if (!slots.some((x) => x.id === slot)) return "invalid";
               const thing = await until(account.thing, (id) => id !== "", ctx);
               const current = await index.read({ person, slot }, ctx);
+              if (action === "permissions") {
+                if (current?.thing !== thing) return "empty";
+                const { revision, rules } = value
+                  ? JSON.parse(value)
+                  : { revision: "", rules: [] };
+                if (
+                  typeof revision !== "string" ||
+                  (value && !revision) ||
+                  !validRules(slot, rules)
+                )
+                  return "invalid";
+                return JSON.stringify(
+                  await index.policy({ person, slot, revision, rules }, ctx),
+                );
+              }
               if (action === "status")
                 return current?.thing === thing ? "configured" : "empty";
               if (current?.thing === thing && action !== "remove")
@@ -191,6 +254,15 @@ export default defineFacet((host) => {
             const input = JSON.parse(raw);
             const slot = slotFor(input);
             const ref = await index.read({ person, slot }, ctx);
+            const permitted = async () => {
+              if (!ref || (await check()) !== person) return false;
+              const live = await index.read({ person, slot }, ctx);
+              return (
+                live?.thing === ref.thing &&
+                live.token === ref.token &&
+                allowed(slot, input.op, live.rules)
+              );
+            };
             const run = (secret: string) =>
               execute(
                 input,
@@ -201,16 +273,19 @@ export default defineFacet((host) => {
                       AbortSignal.timeout(60000),
                     ])
                   : AbortSignal.timeout(60000),
+                permitted,
               );
             result =
               ref &&
               ref.thing === (await until(account.thing, (id) => id !== "", ctx))
-                ? await withSecret(
-                    vault,
-                    ref,
-                    (bytes) => run(new TextDecoder().decode(bytes)),
-                    ctx,
-                  )
+                ? !allowed(slot, input.op, ref.rules)
+                  ? JSON.stringify({ status: "permission_denied" })
+                  : await withSecret(
+                      vault,
+                      { thing: ref.thing, token: ref.token },
+                      (bytes) => run(new TextDecoder().decode(bytes)),
+                      ctx,
+                    )
                 : JSON.stringify({ status: "not_connected" });
             if (result.length > 32000) throw Error();
           } catch {

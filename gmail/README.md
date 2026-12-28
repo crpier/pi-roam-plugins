@@ -13,6 +13,12 @@ Results can persist in Pi conversation history and reach the selected model. Use
 
 `change({op:'file',id,label})` combines applying an existing user label and removing INBOX in one message operation. For archive, file, label and unlabel, replace `id` with `ids` for 1–10 distinct message IDs. Each change reads back its own result. Batches stop on the first unverified item, do not roll back prior successes and must never be replayed blindly. Lost replies and permission changes can leave effects unknown. Check optional administration via `read({op:'labelStatus'})`. With separate label administration consent only: `create` takes `name`, `rename` takes `label` and `name`. No implicit parent creation.
 
+## Write permissions (0.4.0)
+
+Gmail starts read-only at the plugin level, including on upgrade. Google OAuth scopes are unchanged. In Preferences → Gmail (or Accounts → Gmail), connect first, then opt in separately to drafts, filing, and label administration. Administration also requires the optional labels grant. Settings apply to all enabled owner-only sessions, not individual requests; there is no confirmation card. Disabling a permission cannot recall a request already sent. Disconnecting resets that grant’s switches. A stale settings update requires reopening the panel.
+
+On `permission_denied`, stop. Do not retry or use another route. Provider discovery reports Google capabilities, not local permissions.
+
 ## Native setup
 
 1. Install the plugin folder on Pi Roam 1.10.0 (Node 26). Use a trusted, private Pi. In Google Cloud, enable the relevant Workspace MCP access for the account and obtain an OAuth **Desktop app** client JSON. The same client can be used for both Raccoon Google plugins. Never paste it into chat.

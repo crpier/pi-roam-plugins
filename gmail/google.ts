@@ -176,6 +176,7 @@ export async function google(
   tools: string[],
   writes: string[],
   work: (call: Call) => Promise<Row>,
+  permitted: () => Promise<boolean>,
 ) {
   let sent = false;
   try {
@@ -225,7 +226,7 @@ export async function google(
     const { protocolVersion } = await rpc("initialize", {
       protocolVersion: "2025-11-25",
       capabilities: {},
-      clientInfo: { name: "raccoon-" + service, version: "0.3.0" },
+      clientInfo: { name: "raccoon-" + service, version: "0.4.0" },
     });
     check(
       ["2025-11-25", "2025-06-18", "2025-03-26"].includes(protocolVersion),
@@ -245,7 +246,10 @@ export async function google(
         };
       }
       check(tools.includes(name), "unsupported");
-      if (writes.includes(name)) sent = true;
+      if (writes.includes(name)) {
+        check(await permitted(), "permission_denied");
+        sent = true;
+      }
       const r = await rpc("tools/call", { name, arguments: args });
       check(!r.isError, "provider_refused");
       const data =

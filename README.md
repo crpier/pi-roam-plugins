@@ -24,6 +24,7 @@ Run as the Pi owner, with the appropriate Pi selector if needed. Keep that folde
 
 | Install folder | What it adds | Before use |
 | --- | --- | --- |
+| [accounts](accounts/) | Owner settings hub for installed Gmail, Transcripts and Calendar plugins | Enable providers separately; no new grants |
 | [gmail](gmail/) | Search, read, file and draft. No sending or deleting. | Google Desktop OAuth and hosted Gmail MCP |
 | [calendar](calendar/) | Agenda, availability and optional personal event changes | Google Desktop OAuth and hosted Calendar MCP |
 | [transcripts](transcripts/) | Public video transcripts, timestamps and per-video search | Supadata API key; AI fallback can cost credits |

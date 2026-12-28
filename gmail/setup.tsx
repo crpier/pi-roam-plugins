@@ -6,6 +6,7 @@ import {
   RowNote,
 } from "@earendil-works/pi-roam/v1/web";
 import { accountSetup } from "./contract.ts";
+import { controls, validRules } from "./policy.ts";
 import { slots, port } from "./options.ts";
 export function Setup() {
   const me = useMe();
@@ -26,7 +27,7 @@ export function Setup() {
         </RowNote>
       )}
       {slots.map((slot) => (
-        <Connection key={slot.id} slot={slot} />
+        <Connection key={me.person + slot.id} slot={slot} />
       ))}
       <RowNote>
         Disconnect removes local access, not history, cached data or the
@@ -109,6 +110,7 @@ function Connection({ slot }: { slot: (typeof slots)[number] }) {
         <>
           Configured ·{" "}
           <button onClick={() => void act("remove")}>Disconnect</button>
+          <Permissions slot={slot.id} />
         </>
       ) : status !== "empty" ? (
         status
@@ -138,5 +140,83 @@ function Connection({ slot }: { slot: (typeof slots)[number] }) {
       )}
       <p role="status">{message}</p>
     </fieldset>
+  );
+}
+function Permissions({ slot }: { slot: string }) {
+  const state = useHeld(accountSetup, {}, [] as const);
+  const held = state.kind === "ready" ? state.held : undefined;
+  const api = held?.plain;
+  const { run, overlap, pending } = useAction(held);
+  const [policy, setPolicy] = useState<{
+    revision: string;
+    rules: string[];
+  } | null>();
+  function display(value: string) {
+    try {
+      const p = JSON.parse(value);
+      if (
+        typeof p.revision === "string" &&
+        p.revision &&
+        validRules(slot, p.rules)
+      )
+        return setPolicy(p);
+    } catch {}
+    setPolicy(null);
+  }
+  useEffect(() => {
+    if (!api) return;
+    let live = true;
+    void overlap((c) =>
+      api.configure({ slot, action: "permissions", value: "" }, c),
+    ).then((r) => {
+      if (live) display(r.kind === "done" ? r.value : "");
+    });
+    return () => {
+      live = false;
+    };
+  }, [api, slot, overlap]);
+  if (!policy)
+    return (
+      <p role="status">
+        {policy === null
+          ? "Permissions unavailable. Reopen settings."
+          : "Loading permissions…"}
+      </p>
+    );
+  async function toggle(id: string) {
+    if (!api || !policy) return;
+    const rules = policy.rules.includes(id)
+      ? policy.rules.filter((x) => x !== id)
+      : [...policy.rules, id];
+    const value = JSON.stringify({ revision: policy.revision, rules });
+    try {
+      const r = await run((c) =>
+        api.configure({ slot, action: "permissions", value }, c),
+      );
+      display(r.kind === "done" ? r.value : "");
+    } catch {
+      setPolicy(null);
+    }
+  }
+  return (
+    <div>
+      <p>
+        Allow changes in enabled owner-only sessions without further
+        confirmation:
+      </p>
+      {controls
+        .filter((c) => c.slot === slot)
+        .map((c) => (
+          <label key={c.id} style={{ display: "block" }}>
+            <input
+              type="checkbox"
+              disabled={!api || pending}
+              checked={policy.rules.includes(c.id)}
+              onChange={() => void toggle(c.id)}
+            />{" "}
+            {c.label}
+          </label>
+        ))}
+    </div>
   );
 }

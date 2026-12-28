@@ -120,16 +120,14 @@ async function handle(r: Row, call: Call) {
     const end = offset + 40;
     return {
       status: "ready",
-      items: rows
-        .slice(offset, end)
-        .map((x: Row) => ({
-          id: x.labelId,
-          name: x.name.slice(0, 200),
-          messagesTotal: x.messagesTotal,
-          messagesUnread: x.messagesUnread,
-          threadsTotal: x.threadsTotal,
-          threadsUnread: x.threadsUnread,
-        })),
+      items: rows.slice(offset, end).map((x: Row) => ({
+        id: x.labelId,
+        name: x.name.slice(0, 200),
+        messagesTotal: x.messagesTotal,
+        messagesUnread: x.messagesUnread,
+        threadsTotal: x.threadsTotal,
+        threadsUnread: x.threadsUnread,
+      })),
       next: end < rows.length ? end : null,
     };
   }
@@ -194,7 +192,12 @@ async function handle(r: Row, call: Call) {
   );
   return { status: "updated", id };
 }
-export async function execute(r: Row, secret: string, signal: AbortSignal) {
+export async function execute(
+  r: Row,
+  secret: string,
+  signal: AbortSignal,
+  permitted: () => Promise<boolean>,
+) {
   const slot = slotFor(r);
   const labels = slot === "labels";
   return google(
@@ -205,5 +208,6 @@ export async function execute(r: Row, secret: string, signal: AbortSignal) {
     labels ? [...admin, "list_labels"] : tools,
     labels ? admin : writes,
     (call) => handle(r, call),
+    permitted,
   );
 }
