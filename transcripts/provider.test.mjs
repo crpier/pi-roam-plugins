@@ -1,0 +1,116 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execute, completeLimit } from "./provider.ts";
+const url = "fixture0001";
+const segments = Array.from({ length: 739 }, (_, i) => ({
+  offset: i * 2000,
+  text: `caption-${i}`,
+  duration: 2000,
+  lang: "en",
+}));
+function fixture(state = "ready", items = segments) {
+  let value = JSON.stringify({
+    segments: items,
+    lang: "en",
+    fetchedAt: 123,
+    availableLangs: ["en"],
+  });
+  const cache = async (source, expect, next, data) => {
+    assert.equal(source, "https://www.youtube.com/watch?v=" + url);
+    if (state === expect) {
+      state = next;
+      value = data;
+    }
+    return { state, value };
+  };
+  return async (input) =>
+    JSON.parse(
+      await execute(
+        { url, ...input },
+        "synthetic",
+        new AbortController().signal,
+        cache,
+      ),
+    );
+}
+test("complete returns all 739 segments in order and ordinary paging remains compatible", async () => {
+  const read = fixture();
+  const result = await read({ complete: true, cacheOnly: true });
+  assert.equal(result.total, 739);
+  assert.equal(result.next, null);
+  assert.equal(result.cached, true);
+  assert.equal(result.blocks.at(-1).offset, 1460000);
+  assert.equal(
+    result.blocks.map((b) => b.text).join(" "),
+    segments.map((s) => s.text).join(" "),
+  );
+  assert.equal((await read({})).next, 80);
+  const pages = await Promise.all(
+    Array.from({ length: 9 }, (_, i) =>
+      read({ cursor: 80 * (i + 1), cacheOnly: true }),
+    ),
+  );
+  assert.deepEqual(
+    pages.flatMap((p) => p.segments.map((s) => s.index)),
+    segments.slice(80).map((_, i) => 80 + i),
+  );
+  for (const opt of [{ find: "caption" }, { cursor: 80 }])
+    assert.equal(
+      (await read({ ...opt, complete: true })).error,
+      "invalid_request",
+    );
+});
+test("cache-only cannot claim, poll or fetch even at cursor zero", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    throw Error();
+  });
+  for (const state of [
+    "",
+    "poll",
+    "uncertain",
+    "failed",
+    "submitting:another",
+  ]) {
+    const read = fixture(state);
+    for (const complete of [true, false])
+      assert.equal(
+        (await read({ cacheOnly: true, complete })).status,
+        "not_cached",
+      );
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+test("oversize including escaping never returns partial blocks or requires another charge", async (t) => {
+  const items = segments.map((s) => ({ ...s, text: '"'.repeat(100) }));
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ content: items }),
+  );
+  const read = fixture("");
+  const [result, competing] = await Promise.all([
+    read({ complete: true }),
+    read({ complete: true }),
+  ]);
+  assert.equal(competing.status, "pending");
+  assert.equal(result.status, "too_large");
+  assert.ok(!result.blocks);
+  assert.ok(JSON.stringify(result).length < completeLimit);
+  let cursor = 0,
+    count = 0;
+  do {
+    const page = await read({ cursor, cacheOnly: true });
+    assert.equal(page.cached, true);
+    count += page.segments.length;
+    cursor = page.next;
+  } while (cursor !== null);
+  assert.equal(count, 739);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+test("an ambiguous submission remains blocked across complete and paged reads", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    throw Error("lost response");
+  });
+  const read = fixture("");
+  await read({ complete: true });
+  assert.match((await read({})).error, /unconfirmed/);
+  assert.equal(fetch.mock.callCount(), 1);
+});

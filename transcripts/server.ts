@@ -22,7 +22,7 @@ import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import { integration, Tools, switches, accountSetup } from "./contract.ts";
 import { sessionOwner } from "./owner.ts";
-import { configure, execute, slotFor } from "./provider.ts";
+import { completeLimit, configure, execute, slotFor } from "./provider.ts";
 import { slots } from "./options.ts";
 const flags = integration.thingValue(
   Tools,
@@ -245,7 +245,10 @@ export default defineFacet((host) => {
                     ctx,
                   )
                 : JSON.stringify({ status: "not_connected" });
-            if (result.length > 32000) throw Error();
+            if (
+              result.length > (input.complete === true ? completeLimit : 32000)
+            )
+              throw Error();
           } catch {
             result = JSON.stringify({
               status: "uncertain",

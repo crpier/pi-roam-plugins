@@ -89,22 +89,66 @@ function normalize(data: any): Transcript {
     fetchedAt: Math.floor(Date.now() / 1000),
   };
 }
+export const completeLimit = 128000;
+// One snapshot, no per-page requests. Group caption fragments with their first
+// offset so ordinary summaries fit without repeating segment metadata.
+function whole(data: Transcript, source: string, cached: boolean) {
+  const blocks: { offset: number | null; text: string }[] = [];
+  const total = data.segments.length;
+  const tooLarge = {
+    status: "too_large",
+    source,
+    total,
+    cached,
+    error: "Use cacheOnly:true without complete and follow next from cursor 0.",
+  };
+  let length = 0;
+  for (let i = 0; i < total; i += 10) {
+    const group = data.segments.slice(i, i + 10);
+    const text = group.map((s) => s.text).join(" ");
+    length += text.length;
+    if (length > completeLimit) return tooLarge;
+    blocks.push({ offset: group[0]!.offset, text });
+  }
+  const result = {
+    status: "ready",
+    complete: true,
+    source,
+    cached,
+    lang: data.lang,
+    fetchedAt: data.fetchedAt,
+    total,
+    blocks,
+    next: null,
+  };
+  return JSON.stringify(result).length <= completeLimit ? result : tooLarge;
+}
 async function handle(
-  r: { url: string; find?: string; cursor?: number },
+  r: {
+    url: string;
+    find?: string;
+    cursor?: number;
+    complete?: boolean;
+    cacheOnly?: boolean;
+  },
   secret: string,
   signal: AbortSignal,
   cache: Cache,
 ) {
   const source = canonical(r.url),
-    { find = "", cursor = 0 } = r;
+    { find = "", cursor = 0, complete = false, cacheOnly = false } = r;
   check(
     Number.isSafeInteger(cursor) &&
       cursor >= 0 &&
       typeof find === "string" &&
-      find.length <= 150,
+      find.length <= 150 &&
+      typeof complete === "boolean" &&
+      typeof cacheOnly === "boolean" &&
+      (!complete || (!cursor && !find)),
   );
   const term = find.toLowerCase();
   function page(data: Transcript, cached: boolean) {
+    if (complete) return whole(data, source, cached);
     const segments = [];
     let next: number | null = null,
       size = 0;
@@ -131,10 +175,16 @@ async function handle(
   // Commit an owner-scoped, unique submission claim before the billable call.
   const claim = "submitting:" + randomUUID(),
     pending = { status: "pending", retryAfterSeconds: 5 };
-  const { state, value } = cursor
-    ? await cache(source, "read", "", "")
-    : await cache(source, "", claim, String(Date.now()));
+  const { state, value } =
+    cursor || cacheOnly
+      ? await cache(source, "read", "", "")
+      : await cache(source, "", claim, String(Date.now()));
   if (state === "ready") return page(JSON.parse(value), true);
+  if (cacheOnly)
+    return {
+      status: "not_cached",
+      error: "No ready transcript in this cache. No provider request made.",
+    };
   if (
     state.startsWith("submitting:") &&
     state !== claim &&
