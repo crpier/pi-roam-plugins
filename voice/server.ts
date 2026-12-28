@@ -18,12 +18,9 @@ import {
   admitOwner,
   OneThing,
   thingServer,
-  serveSelections,
-  makeWorkspace,
-  Things,
 } from "@earendil-works/pi-roam/v1/server";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { Broker, Recent } from "./contract.ts";
+import { ownerOnly } from "./audience.ts";
+import { Broker } from "./contract.ts";
 import { exchange } from "./openai.ts";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { voice } from "./plugin.ts";
@@ -55,7 +52,6 @@ const Index = voice.local("index", {
 });
 export default defineFacet((host) => {
   serveHistory(host);
-  serveSelections(host, [Recent]);
   const persist = journal();
   thingServer(host, Account, { implement: () => ({}) });
   host.serve(
@@ -114,6 +110,7 @@ export default defineFacet((host) => {
             return false;
           }
         },
+        privateSession: ({ workspace }, ctx) => ownerOnly(workspace, ctx),
         configured: (_, ctx) =>
           serial(async () => {
             const row = await read(ctx);
@@ -138,7 +135,9 @@ export default defineFacet((host) => {
             await vault.keepOnly({ thing, tokens }, ctx);
             return true;
           }),
-        connect: async (input, ctx) => {
+        connect: async ({ workspace, ...input }, ctx) => {
+          if (!(await ownerOnly(workspace, ctx)))
+            return { error: "Voice requires an owner-only session.", sdp: "" };
           try {
             const row = await read(ctx);
             if (!row || row.thing !== (await binding(ctx)))
@@ -159,22 +158,6 @@ export default defineFacet((host) => {
               sdp: "",
             };
           }
-        },
-        create: async ({ name }, ctx) => {
-          const things = await ctx.get(Things, {});
-          return (
-            await makeWorkspace(
-              things,
-              SessionWorkspace,
-              {
-                workspace: await things.pi({}, ctx),
-                name,
-                input: {},
-                by: { kind: "person", person },
-              },
-              ctx,
-            )
-          ).workspace;
         },
       };
     },

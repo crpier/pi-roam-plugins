@@ -37,6 +37,7 @@ test(
           lines: [
             { role: "You", at: 10, text: "Fixture user" },
             { role: "Pi", at: 30, text: "Fixture assistant" },
+            { role: "You", at: 50, text: "Fixture correction" },
           ],
           tasks: [],
           revision: 1,
@@ -86,11 +87,21 @@ test(
           await page.browser.evaluate(
             `document.body.innerText.split('Review for memory').length-1`,
           ),
-          1,
+          2,
         );
         await click("Review for memory");
         await wait(
           `document.querySelector('textarea[aria-label="Reviewed voice note"]')?.value==='Fixture user'`,
+        );
+        await click("Close review");
+        await page.browser.evaluate(`(()=>{
+          const inputs=[...document.querySelectorAll('label input[type=checkbox]')].filter(x=>x.closest('label').innerText.includes('Fixture'));
+          if (inputs.length !== 2) throw Error('Expected only owner captions');
+          inputs.reverse().forEach(x=>x.click()); return true;
+        })()`);
+        await click("Review selected notes");
+        await wait(
+          `document.querySelector('textarea[aria-label="Reviewed voice note"]')?.value==='Fixture user\\n\\nFixture correction'`,
         );
         h.respond([fauxAssistantMessage([fauxText("Noted")])]);
         await click("Send reviewed note");

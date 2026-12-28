@@ -1,3 +1,4 @@
+import { keepAwake } from "./awake.ts";
 import { recovery } from "./recovery.ts";
 import { micConstraints, routeOutput } from "./devices.ts";
 import { setActivity } from "./conversation.ts";
@@ -5,13 +6,14 @@ import { meter } from "./levels.ts";
 import { Protocol, type Handlers } from "./protocol.ts";
 import type { Options } from "./openai.ts";
 type Broker = (
-  offer: Options & { sdp: string },
+  offer: Options & { sdp: string; recovered: boolean },
 ) => Promise<{ sdp: string; error: string }>;
 export function startCall(
   options: Options,
   broker: Broker,
-  h: Handlers & { replacing?(): void; ended?(): void },
+  h: Handlers & { resumed?(): void; replacing?(): void; ended?(): void },
 ) {
+  let releaseScreen: (() => void) | undefined;
   let stopped = false,
     muted = false,
     reconnecting = false,
@@ -26,6 +28,7 @@ export function startCall(
     resumed() {
       reconnecting = false;
       h.trace?.("rtc.resumed");
+      h.resumed?.();
       setActivity("listening");
     },
     replace() {
@@ -50,6 +53,7 @@ export function startCall(
   function close() {
     if (stopped) return;
     stopped = true;
+    releaseScreen?.();
     policy.stop();
     connection?.close();
     setActivity("idle");
@@ -68,12 +72,14 @@ export function startCall(
   function open() {
     connection = transport(
       options,
-      broker,
+      (offer) => broker({ ...offer, recovered: replaced }),
       {
         ...h,
         error: fail,
-        recovered: replaced,
         ready() {
+          if (stopped) return;
+          if (typeof document !== "undefined")
+            releaseScreen ??= keepAwake(document, navigator.wakeLock);
           reconnecting = false;
           setActivity("listening");
           h.ready();
@@ -97,6 +103,11 @@ export function startCall(
       muted = on;
       connection?.mute(on);
     },
+    refresh(context: string) {
+      return (
+        !stopped && !reconnecting && !!connection?.refresh(context, replaced)
+      );
+    },
     announce(title: string, text: string) {
       return !stopped && !reconnecting && !!connection?.announce(title, text);
     },
@@ -104,7 +115,7 @@ export function startCall(
 }
 function transport(
   options: Options,
-  broker: Broker,
+  broker: (offer: Options & { sdp: string }) => ReturnType<Broker>,
   h: Handlers,
   initiallyMuted: boolean,
   policy: ReturnType<typeof recovery>,
@@ -235,9 +246,7 @@ function transport(
       trace?.("mic.denied", {
         reason: e instanceof Error ? e.name : "unknown",
       });
-      return fail(
-        "Mic unavailable. Allow mic access over HTTPS or localhost.",
-      );
+      return fail("Mic unavailable. Allow mic access over HTTPS or localhost.");
     }
     if (closed) {
       mic.getTracks().forEach((t) => t.stop());
@@ -284,6 +293,11 @@ function transport(
       mic?.getAudioTracks().forEach((t) => {
         t.enabled = !on;
       });
+    },
+    refresh(context: string, recovered: boolean) {
+      if (!ready || closed || channel.readyState !== "open") return false;
+      protocol.refresh(context, recovered);
+      return true;
     },
     announce(title: string, text: string) {
       return (

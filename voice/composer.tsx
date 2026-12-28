@@ -1,16 +1,18 @@
+import { attachment, type Excerpt } from "./handoff.ts";
 import { Wave } from "./wave.tsx";
 import { useSyncExternalStore, useLayoutEffect } from "react";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import styles from "./voice.module.css";
 // Page lifetime, independent of mounted composers. Direct dispatch preserves browser user activation.
 type Actions = {
+  session: string | undefined;
   press: (where: ComposerButtonProps["where"]) => void;
   settings: () => void;
   details: () => void;
 };
 type State = "off" | "connecting" | "live" | "muted";
 let actions: Actions | undefined;
-let state: State | undefined;
+let state: { phase: State; session: string } | undefined;
 const listeners = new Set<() => void>();
 function subscribe(notify: () => void) {
   listeners.add(notify);
@@ -19,8 +21,9 @@ function subscribe(notify: () => void) {
   };
 }
 function publish(next: State | undefined) {
-  if (state === next) return;
-  state = next;
+  const session = actions?.session;
+  if (state?.phase === next && state?.session === session) return;
+  state = next && session ? { phase: next, session } : undefined;
   for (const listener of listeners) listener();
 }
 export function bind(next: Actions, phase: State) {
@@ -42,16 +45,41 @@ function subscribePresence(listener: () => void) {
 export function useHasComposer() {
   return useSyncExternalStore(subscribePresence, () => mounted > 0);
 }
-export function VoiceButton({ where }: ComposerButtonProps) {
-  const phase = useSyncExternalStore(subscribe, () => state);
+const composers = new Set<ComposerButtonProps>();
+export function insertDraft(subject: Excerpt) {
+  const target = [...composers].find(
+    ({ where }) =>
+      where.session === subject.session &&
+      where.conversation === subject.conversation,
+  );
+  if (!target) return false;
+  target.insert([{ ...attachment(subject), id: crypto.randomUUID() }]);
+  target.focus();
+  return true;
+}
+export function VoiceButton(props: ComposerButtonProps) {
+  const { where } = props;
   useLayoutEffect(() => {
+    composers.add(props);
+    return () => {
+      composers.delete(props);
+    };
+  }, [props]);
+  const scoped = useSyncExternalStore(subscribe, () => state);
+  const phase =
+    where.conversation && where.session && scoped?.session === where.session
+      ? scoped.phase
+      : undefined;
+  const visible = !!phase;
+  useLayoutEffect(() => {
+    if (!visible) return;
     mounted++;
     for (const f of presence) f();
     return () => {
       mounted--;
       for (const f of presence) f();
     };
-  }, []);
+  }, [visible]);
   if (!phase) return null;
   const active = phase !== "off";
   const label = active

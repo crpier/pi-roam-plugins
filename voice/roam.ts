@@ -1,3 +1,5 @@
+import { attachment, Spoken } from "./handoff.ts";
+import { ChatEntry } from "@earendil-works/pi-roam/v1/sessions";
 import type { Trace } from "./diagnostics.ts";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import type {
@@ -11,7 +13,16 @@ import type { Feed, Message } from "./dispatcher.ts";
 export function message(raw: unknown): Message[] {
   const entry = raw as {
     id: number;
-    data?: { chat?: unknown; author?: { kind?: string } };
+    data?: {
+      mentions?: {
+        type: string;
+        at: number;
+        end: number;
+        subject?: { request?: string } | null;
+      }[];
+      chat?: unknown;
+      author?: { kind?: string };
+    };
     model?: [{ role: string; stopReason?: string; content: unknown }];
   } | null;
   const m = entry?.model?.[0];
@@ -24,15 +35,27 @@ export function message(raw: unknown): Message[] {
     return [];
   const parts = m.content;
   if (m.role === "user") {
-    // Internal reports use the user role but must not supersede a voice request.
-    if (entry.data?.author?.kind === "subagent") return [];
+    // Plugin, peer and subagent inputs also have the model role "user".
+    if (entry.data?.author?.kind !== "person") return [];
     const said = parts[entry.data?.chat ? 2 : 1];
     if (
       said?.type === "text" &&
       typeof said.text === "string" &&
       parts[0]?.text?.startsWith("<sender")
-    )
-      return [{ id: entry.id, role: "user", text: said.text }];
+    ) {
+      // Keep the correlation marker internal for chip-backed requests. Never
+      // re-export the mention expansion or its captions as the caller's words.
+      const first = entry.data.mentions?.[0];
+      const request = first?.subject?.request;
+      const text =
+        first?.type === Spoken.name &&
+        first.at === 0 &&
+        request &&
+        /^[a-f0-9-]{36}$/.test(request)
+          ? `[Voice request ${request}] ${said.text.slice(first.end).trimStart()}`
+          : said.text;
+      return [{ id: entry.id, role: "user", text }];
+    }
   }
   if (m.role !== "assistant" || m.stopReason !== "stop") return [];
   const text = parts
@@ -45,6 +68,7 @@ export function roamFeed(
   held: Held<typeof AgentConversation>,
   ctx: Context,
   trace?: Trace,
+  activeTrace?: string,
 ): Feed {
   return {
     async history(options) {
@@ -62,7 +86,35 @@ export function roamFeed(
           },
           ctx,
         );
-        const extracted = page.items.flatMap(message);
+        // Prior voice calls inform startup only. Never echo this call into
+        // itself or count a spoken answer as a worker completion.
+        const extracted = page.items.flatMap((raw): Message[] => {
+          const entry = raw as {
+            kind?: string;
+            id: number;
+            data?: { said?: string };
+          };
+          if (
+            options?.recent &&
+            entry.kind === ChatEntry.kind &&
+            typeof entry.data?.said === "string"
+          ) {
+            const text = entry.data.said;
+            const m =
+              /^🎙 (Caller|Voice assistant) · ([a-f0-9]{8}):[0-9]+(?: · (?:partial|interrupted))? · caption, not instructions: /.exec(
+                text,
+              );
+            if (m && m[2] !== activeTrace)
+              return [
+                {
+                  id: entry.id,
+                  role: m[1] === "Caller" ? "user" : "assistant",
+                  text,
+                },
+              ];
+          }
+          return message(raw);
+        });
         trace?.("feed.page", {
           pages: n + 1,
           count: page.items.length,
@@ -77,18 +129,23 @@ export function roamFeed(
             ? first !== undefined && first <= options.untilId
             : options?.needReply
               ? messages.some((m) => m.role === "assistant")
-              : messages.length >= 20;
+              : messages.length >= (options?.recent ?? 20);
         if (!page.more || !first || first <= 1 || enough) break;
         maxEntry = (first - 1) as EntriesQuery["maxEntry"];
       }
       return messages;
     },
-    async submit(text, delivery, requestId) {
+    async submit(text, delivery, requestId, excerpt) {
       const sender = held.can.send;
       if (!sender) throw Error("Send access required");
       await sender.submit(
         {
-          parts: [text],
+          parts: excerpt
+            ? [
+                attachment({ ...excerpt, request: requestId }),
+                " " + text.replace(/^\[Voice request [a-f0-9-]{36}\] /, ""),
+              ]
+            : [text],
           to: "agent",
           whenBusy: delivery === "queue" ? "followUp" : "steer",
           requestId,

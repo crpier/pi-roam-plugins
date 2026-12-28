@@ -29,7 +29,7 @@ Run as the Pi owner, with the appropriate Pi selector if needed. Keep that folde
 | [calendar](calendar/) | Agenda, availability and optional personal event changes | Google Desktop OAuth and hosted Calendar MCP |
 | [transcripts](transcripts/) | Public video transcripts, timestamps and per-video search | Supadata API key; AI fallback can cost credits |
 | [notifications](notifications/) | Keyboard clack on session answers, volume and focus controls | Open Roam tab with audio enabled |
-| [voice](voice/) | Voice calls, thread delegation and optional caption history | OpenAI API key, microphone and HTTPS or localhost |
+| [voice](voice/) | Current-session voice calls with recent chat context and optional caption history | OpenAI API key, microphone and HTTPS or localhost |
 | [web-tools](web-tools/) | Public search and page extraction through hosted providers | URLs and queries leave your Pi; never use private links |
 | [browser/plugin](browser/) | Scoped signed-in browsing and selected cart actions | [Isolated Linux browser worker](browser/README.md), human sign-in |
 | [health-connect/plugin](health-connect/) | On-demand Health Connect analytics | [Android source, receiver and private analytics worker](health-connect/README.md) |

@@ -17,25 +17,17 @@ test("simulated voice read leaves a useful, content-free journal on disk", async
     failed = true;
   });
   const privateText = "sk-private-must-not-be-in-journal";
-  const control = new Control(
-    {
-      trace: log.trace,
-      threads: () => [{ id: "home", title: privateText }],
-      current: () => "home",
-      channel: async () => ({
-        history: async () => [
-          { id: 1234, role: "assistant", text: privateText },
-        ],
-        submit: async () => {},
-        stop: async () => {},
-      }),
-      open() {},
-      create: async () => "",
-      confirm: async () => false,
-      log() {},
-    },
-    "home",
-  );
+  const control = new Control({
+    trace: log.trace,
+    thread: () => ({ id: "home", title: privateText }),
+    channel: async () => ({
+      history: async () => [{ id: 1234, role: "assistant", text: privateText }],
+      submit: async () => {},
+      stop: async () => {},
+    }),
+    confirm: async () => false,
+    log() {},
+  });
   const protocol = new Protocol("live", () => {}, {
     trace: log.trace,
     execute: (c) => control.execute(c),
@@ -57,9 +49,9 @@ test("simulated voice read leaves a useful, content-free journal on disk", async
       response_id: privateText,
       item: {
         type: "function_call",
-        name: "read_thread",
+        name: "get_conversation",
         call_id: privateText,
-        arguments: JSON.stringify({ text: privateText }),
+        arguments: "{}",
       },
     },
     { type: "response.completed", response: { id: privateText } },

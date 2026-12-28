@@ -1,3 +1,7 @@
+import { mentionType } from "@earendil-works/pi-roam/v1/web/mentions";
+import { Spoken, SpokenTail, type Origin } from "./handoff.ts";
+import { VoiceLook } from "./look.tsx";
+import { followChat } from "./sync.ts";
 import { diagnosticSession, type Trace } from "./diagnostics.ts";
 import {
   LastTrace,
@@ -16,34 +20,34 @@ import {
   defineFacet,
   withAbortSignal,
   Translations,
-  PI_WORKSPACE,
   type SessionId,
-  type WorkspaceId,
   type Context,
 } from "@earendil-works/pi-roam/v1";
 import {
   AgentConversation,
-  ROOT_MAIN,
+  type SessionSummary,
+  SessionWorkspace,
 } from "@earendil-works/pi-roam/v1/sessions";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
   pageHold,
   usePageSlot,
   useMe,
-  useSelection,
-  useRegistry,
+  useWorkspace,
   useHeld,
   useAction,
-  useLinks,
   createPortal,
 } from "@earendil-works/pi-roam/v1/web";
 
 import { useRoute } from "@earendil-works/pi-roam/v1/web/kit";
+import { composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import {
-  composerPart,
-  type ComposerButtonProps,
-} from "@earendil-works/pi-roam/v1/web/transcript";
-import { VoiceButton, bind, unbind, useHasComposer } from "./composer.tsx";
+  VoiceButton,
+  insertDraft,
+  bind,
+  unbind,
+  useHasComposer,
+} from "./composer.tsx";
 import {
   useSyncExternalStore,
   useState,
@@ -52,9 +56,7 @@ import {
   useRef,
 } from "react";
 import { capture } from "./history.ts";
-import { Broker, Recent, History } from "./contract.ts";
-import { GroupReaders } from "./group-reader.ts";
-import type { ReadGroup } from "./groups.ts";
+import { Broker, History } from "./contract.ts";
 import { voice } from "./plugin.ts";
 import { roamFeed } from "./roam.ts";
 import { Control, type Channel } from "./control.ts";
@@ -64,19 +66,21 @@ import { getActivity, subscribeActivity } from "./conversation.ts";
 import { notifications } from "./announcements.ts";
 import { onEntry } from "./subscriptions.ts";
 import styles from "./voice.module.css";
-const screen = { workspace: PI_WORKSPACE, screen: voice.id("threads") };
+
 function FeedLink({
   trace,
+  callId,
   session,
   conversation,
-  feeds,
+  feed,
   watch,
 }: {
+  callId: string;
   watch?: () => void;
   trace?: Trace;
   session: SessionId;
   conversation: ConversationKey;
-  feeds: Map<string, Channel>;
+  feed: { current: Channel | undefined };
 }) {
   const hold = useHeld(
     AgentConversation,
@@ -131,20 +135,20 @@ function FeedLink({
       }
       return result.value;
     }
-    feeds.set(session, {
+    feed.current = {
       history: (options) =>
-        run((ctx) => roamFeed(held, ctx, trace).history(options)),
+        run((ctx) => roamFeed(held, ctx, trace, callId).history(options)),
       submit: (...a) => run((ctx) => roamFeed(held, ctx).submit(...a)),
       stop: () =>
         run(async (ctx) => {
           if (!held.can.stop) throw Error("No stop access");
           await held.can.stop.abort(ctx);
         }),
-    });
-    return () => {
-      feeds.delete(session);
     };
-  }, [session, held, feeds, overlap, trace, hold.kind]);
+    return () => {
+      feed.current = undefined;
+    };
+  }, [session, conversation, held, feed, overlap, trace, hold.kind, callId]);
   return null;
 }
 function Voice() {
@@ -155,7 +159,6 @@ function Panel() {
   useVoiceDevices();
   const [tuning] = usePageSlot(Tuning);
   const activity = useSyncExternalStore(subscribeActivity, getActivity);
-  const [watched, watch] = useState<string[]>([]);
   const scheduler = useRef<ReturnType<typeof notifications> | undefined>(
     undefined,
   );
@@ -172,6 +175,13 @@ function Panel() {
     archive = history.kind === "ready" ? history.held : undefined;
   const { overlap: saveCall } = useAction(archive);
   const [saveCalls] = usePageSlot(SaveCalls);
+  const spoken = useRef(new SpokenTail());
+  const lastChat = useRef("");
+  const sync = useRef<ReturnType<typeof followChat> | undefined>(undefined);
+  const [onChat] = useState(() => () => {
+    sync.current?.notify();
+    notify();
+  });
   const transcript = useRef<ReturnType<typeof capture> | undefined>(undefined);
   const [notSaved, setNotSaved] = useState(false);
   const [configured, configure] = usePageSlot(KeyReady);
@@ -183,54 +193,32 @@ function Panel() {
     voice: chosen,
     model: model.trim() || "gpt-6-luna",
   };
-  const list = useSelection(Recent, screen);
-  const GroupReader = useRegistry(GroupReaders);
-  const readGroup = useRef<ReadGroup | undefined>(undefined);
-  const route = useRoute(),
-    links = useLinks();
+  const route = useRoute();
   const current =
     route.kind === "target" && route.target.kind === "workspace"
       ? route.target.workspace
       : undefined;
-  const rows = list.kind === "ready" ? list.rows : [];
-  const retryOrigin = useRef<ComposerButtonProps["where"] | undefined>(
-    undefined,
-  );
-  const [origin, setOrigin] = useState<ComposerButtonProps["where"]>();
-  const { run: loadMore, pending: loading, error: pageError } = useAction();
-  const more = list.kind === "ready" && list.moreAfter ? list.more : undefined;
-  useEffect(() => {
-    if (on && more && !loading && !pageError) void loadMore(more);
-  }, [on, more, loading, loadMore, pageError]);
-  const [requested, request] = useState<string[]>([]);
-  const [feeds] = useState(() => new Map<string, Channel>());
-  const available = rows.map((r): Pick<typeof r, "row" | "name" | "summary"> & { facts?: typeof r } => ({
-    row: r.row,
-    name: r.name,
-    summary: r.summary,
-    facts: r,
-  }));
-  const pinned = origin?.session;
-  if (pinned && !available.some((r) => r.row === pinned))
-    available.unshift({ row: pinned, name: "Starting session", summary: null });
-  // Evaluate snooze expiry at tool time, not at the last React render.
-  const threads = () => {
-    const now = Date.now();
-    return available.map((r) => ({
-      id: r.row,
-      title: r.name,
-      status: typeof r.summary?.run === "string" ? r.summary.run : "unknown",
-      group: r.facts ? readGroup.current?.(r.facts, now) : undefined,
-    }));
-  };
-  const groupsReady = () => !!readGroup.current && list.kind === "ready" && !list.moreAfter;
+  const workspace = useWorkspace(current, ["info", "activity"] as const);
+  const data = workspace.kind === "ready" ? workspace.held.data : undefined;
+  const thread =
+    current && data?.info.kind === SessionWorkspace.name
+      ? {
+          id: current,
+          title: data.info.name || "This session",
+          status:
+            (data.activity.summary as SessionSummary | null)?.run ?? "unknown",
+        }
+      : undefined;
+  const [origin, setOrigin] = useState<Origin>();
+  const retryOrigin = useRef<Origin | undefined>(undefined);
+  const feed = useRef<Channel | undefined>(undefined);
   const [lines, setLines] = useState<{ role: string; text: string }[]>([]);
   const captions = useRef<HTMLDivElement>(null);
   const [question, ask] = useState("");
   const decision = useRef<((answer: boolean) => void) | undefined>(undefined);
-  const latest = useRef({ threads, groupsReady, current, links, updates });
+  const latest = useRef({ thread, updates });
   useLayoutEffect(() => {
-    latest.current = { threads, groupsReady, current, links, updates };
+    latest.current = { thread, updates };
   });
   const diagnostics = useRef<ReturnType<typeof diagnosticSession> | undefined>(
     undefined,
@@ -259,21 +247,36 @@ function Panel() {
             : "error",
       });
     void transcript.current?.end(!!reason);
+    if (!reason) show(false);
     transcript.current = undefined;
     diagnostics.current?.end(reason ? "error" : "hangup");
     answer(false);
+    sync.current?.close();
+    sync.current = undefined;
+    lastChat.current = "";
+    spoken.current = new SpokenTail();
     control.current?.close();
     control.current = undefined;
     call.current?.close();
     call.current = undefined;
     setPhase("off");
     mute(false);
-    request([]);
-    watch([]);
     setOrigin(undefined);
     setError(reason);
     if (reason) show(true);
   }
+  // Page-owned so a phone menu closing does not drop the mic. Never carry a
+  // call, confirmation, retry target or caption preview into another session.
+  useLayoutEffect(() => {
+    if (retryOrigin.current && retryOrigin.current.session !== thread?.id) {
+      if (call.current) end();
+      retryOrigin.current = undefined;
+      diagnostics.current = undefined;
+      setLines([]);
+      setError("");
+      show(false);
+    }
+  }, [thread?.id]);
   useEffect(() => {
     if (!api) {
       configure(false);
@@ -336,7 +339,14 @@ function Panel() {
   useLayoutEffect(() => {
     bind(
       {
+        session: thread?.id,
         press(where) {
+          if (
+            !where.session ||
+            !where.conversation ||
+            where.session !== thread?.id
+          )
+            return;
           if (call.current) {
             end();
             return;
@@ -345,7 +355,7 @@ function Panel() {
             openVoiceSettings();
             return;
           }
-          begin(where);
+          begin({ session: where.session, conversation: where.conversation });
         },
         settings: openVoiceSettings,
         details: () => show(true),
@@ -353,8 +363,55 @@ function Panel() {
       muted ? "muted" : phase,
     );
   });
-  function begin(where?: ComposerButtonProps["where"]) {
-    if (!api || call.current) return;
+  async function stillPrivate(c: Control, where: Origin) {
+    if (!api || control.current !== c) return false;
+    const r = await overlap((ctx) =>
+      api.privateSession({ workspace: where.session }, ctx),
+    );
+    if (control.current !== c) return false;
+    if (r.kind === "done" && r.value) return true;
+    end("Voice requires an owner-only session.");
+    return false;
+  }
+  useEffect(() => {
+    const c = control.current;
+    if (phase !== "live" || !c || !origin) return;
+    const watcher = followChat(
+      () => c.startup(),
+      (value) => {
+        if (control.current !== c || value === lastChat.current) return;
+        if (call.current?.refresh(value)) lastChat.current = value;
+      },
+      () => {
+        if (control.current === c) end("Could not refresh chat context.");
+      },
+    );
+    sync.current = watcher;
+    watcher.notify();
+    return () => {
+      watcher.close();
+      if (sync.current === watcher) sync.current = undefined;
+    };
+  }, [phase, origin]);
+  async function continueInChat() {
+    const c = control.current;
+    if (!c || !origin || decision.current) return;
+    const excerpt = spoken.current.snapshot(origin);
+    if (
+      !(await stillPrivate(c, origin)) ||
+      decision.current ||
+      control.current !== c
+    )
+      return;
+    if (!excerpt || !insertDraft(excerpt)) {
+      setError("Open this call’s original conversation to insert the draft.");
+      return;
+    }
+    end();
+    show(false);
+  }
+  function begin(where?: Origin) {
+    if (!where || where.session !== thread?.id || !api || call.current) return;
     setError("");
     setLines([]);
     setLoggingFailed(false);
@@ -375,7 +432,7 @@ function Panel() {
       saveCalls && archive
         ? capture(
             log.id,
-            where?.session ?? "",
+            where.session,
             async (snapshot) => {
               const answer = await saveCall((ctx) =>
                 archive.plain.save({ snapshot }, ctx),
@@ -388,96 +445,105 @@ function Panel() {
                 show(true);
               }
             },
+            where.conversation,
+            options.engine === "live",
           )
         : undefined;
     transcript.current = record;
     setCallId(log.id.slice(0, 8));
     log.trace("call.start", {
       reason: options.engine,
-      pinned: Number(!!where?.session),
-      threads: available.length,
+      pinned: 1,
+      threads: 1,
       autoSend: Number(handsFree),
       announcements: Number(updates),
     });
+    const tail = (spoken.current = new SpokenTail());
     setPhase("connecting");
     show(saveCalls && !archive);
     retryOrigin.current = where;
     setOrigin(where);
-    if (where?.session) request([where.session]);
-    const c: Control = new Control(
-      {
-        trace: log.trace,
-        task: (session, request) => {
-          if (control.current !== c) return;
-          record?.task(session, request);
-          watch((old) => (old.includes(session) ? old : [...old, session]));
-        },
-        threads: () => latest.current.threads(),
-        groupsReady: () => latest.current.groupsReady(),
-        current: () => latest.current.current,
-        async channel(id) {
-          if (!feeds.has(id))
-            log.trace("feed.open", { pinned: Number(where?.session === id) });
-          request((old) => (old.includes(id) ? old : [...old, id]));
-          for (let i = 0; i < 100 && control.current === c; i++) {
-            const f = feeds.get(id);
-            if (f) return f;
-            await new Promise((r) => setTimeout(r, 80));
-          }
-          log.trace("feed.timeout");
-          throw Error("Feed unavailable");
-        },
-        open(id) {
-          latest.current.links.open({
-            kind: "workspace",
-            workspace: id as WorkspaceId,
-          });
-        },
-        async create(name) {
-          const r = await overlap((ctx) => api.create({ name }, ctx));
-          if (r.kind !== "done") throw Error("Create failed");
-
-          return r.value;
-        },
-        confirm(prompt) {
-          if (handsFree && /^(Send to |Queue for )/.test(prompt)) {
-            log.trace("confirmation.answer", { reason: "automatic" });
-            return Promise.resolve(true);
-          }
-          log.trace("confirmation.request");
-          show(true);
-          ask(prompt);
-          return new Promise((resolve) => {
-            decision.current = resolve;
-          });
-        },
-        log(text) {
-          if (control.current === c) append("Thread", text);
-        },
+    const c: Control = new Control({
+      trace: log.trace,
+      handoff: () => {
+        const part = tail.take(where);
+        return !handsFree && record ? part : undefined;
       },
-      where?.session,
-    );
+      task: (session, request) => {
+        if (control.current !== c) return;
+        record?.task(session, request);
+      },
+      thread: () =>
+        latest.current.thread?.id === where.session
+          ? latest.current.thread
+          : undefined,
+      async channel() {
+        if (!(await stillPrivate(c, where)))
+          throw Error("Read access required");
+        if (!feed.current) log.trace("feed.open", { pinned: 1 });
+        for (let i = 0; i < 100 && control.current === c; i++) {
+          if (feed.current) return feed.current;
+          await new Promise((r) => setTimeout(r, 80));
+        }
+        log.trace("feed.timeout");
+        throw Error("Feed unavailable");
+      },
+      endCall() {
+        if (control.current === c) end();
+      },
+      confirm(prompt) {
+        if (handsFree && /^(Send to |Queue for )/.test(prompt)) {
+          log.trace("confirmation.answer", { reason: "automatic" });
+          return Promise.resolve(true);
+        }
+        log.trace("confirmation.request");
+        show(true);
+        ask(prompt);
+        return new Promise((resolve) => {
+          decision.current = resolve;
+        });
+      },
+      log(text) {
+        if (control.current === c) append("Thread", text);
+      },
+    });
     control.current = c;
     try {
       call.current = startCall(
         options,
         async (input) => {
-          const r = await overlap((ctx) => api.connect(input, ctx));
+          let context: string;
+          try {
+            context = await c.startup();
+          } catch {
+            return {
+              sdp: "",
+              error:
+                "Could not read this conversation. Check access and try again.",
+            };
+          }
+          if (control.current !== c) return { sdp: "", error: "Call ended." };
+          lastChat.current = context;
+          const r = await overlap((ctx) =>
+            api.connect({ ...input, workspace: where.session, context }, ctx),
+          );
           if (r.kind !== "done") throw Error("Connection failed");
           return r.value;
         },
         {
           trace: log.trace,
-          origin: where?.session,
           tuning,
           interrupted: () => {
             if (control.current === c && decision.current) answer(false);
           },
-          execute: async (tool) => {
+          execute: async (tool, current) => {
             try {
-              const result = await c.execute(tool);
-              if (tool.name === "send_request" || tool.name === "send_message")
-                notify();
+              const sending =
+                tool.name === "send_request" ||
+                tool.name === "ask_session_agent";
+              if (sending) await record?.checkpoint();
+              const result = await c.execute(tool, current);
+              if (sending) notify();
               return result;
             } catch (e) {
               if (control.current === c)
@@ -488,13 +554,17 @@ function Panel() {
               throw e;
             }
           },
-          caption: (role, text) => {
+          spoken: tail,
+          resumed: () => sync.current?.notify(),
+          finishCaption: record?.finish,
+          caption: (role, text, key) => {
             if (control.current === c) {
-              record?.caption(role, text);
+              record?.caption(role, text, key);
               append(role, text);
             }
           },
           replacing: () => {
+            void record?.checkpoint();
             answer(false);
             append(
               "Thread",
@@ -508,6 +578,7 @@ function Panel() {
             if (control.current === c) end(reason);
           },
           ready: () => {
+            sync.current?.notify();
             log.trace("call.ready");
             setPhase("live");
           },
@@ -519,24 +590,19 @@ function Panel() {
   }
   return (
     <>
-      {on && GroupReader && <GroupReader sink={readGroup} />}
-      {available
-        .filter((r) => requested.includes(r.row))
-        .map((r) => (
-          <FeedLink
-            key={r.row}
-            trace={diagnostics.current?.trace}
-            session={r.row as SessionId}
-            conversation={
-              (pinned === r.row ? origin?.conversation : undefined) ??
-              (r.summary?.main as ConversationKey | undefined) ??
-              ROOT_MAIN
-            }
-            feeds={feeds}
-            watch={updates && watched.includes(r.row) ? notify : undefined}
-          />
-        ))}
+      {on && origin && (
+        <FeedLink
+          key={callId}
+          callId={callId}
+          trace={diagnostics.current?.trace}
+          session={origin.session}
+          conversation={origin.conversation}
+          feed={feed}
+          watch={onChat}
+        />
+      )}
       {on &&
+        origin?.session === thread?.id &&
         !shown &&
         !hasComposer &&
         createPortal(
@@ -550,6 +616,8 @@ function Panel() {
           document.body,
         )}
       {shown &&
+        thread &&
+        retryOrigin.current?.session === thread.id &&
         createPortal(
           <aside className={styles.panel} aria-label="Pi Voice">
             <header>
@@ -575,11 +643,7 @@ function Panel() {
                 −
               </button>
             </header>
-            {on && pinned && (
-              <small>
-                Started in {available.find((r) => r.row === pinned)?.name}
-              </small>
-            )}
+            {on && thread && <small>{thread.title}</small>}
             {callId && (
               <small>
                 Local trace · <code>{callId}</code>
@@ -588,11 +652,11 @@ function Panel() {
             )}
             {notSaved && (
               <small role="alert">
-                Transcript may be incomplete or unavailable.
+                Some captions may be missing from chat or Call history.
               </small>
             )}
             {on && transcript.current && !notSaved && (
-              <small>Saving captions to this Pi</small>
+              <small>Saving both speakers in this chat and Call history</small>
             )}
             {lines.length > 0 && (
               <div ref={captions} className={styles.captions}>
@@ -602,6 +666,16 @@ function Panel() {
                   </p>
                 ))}
               </div>
+            )}
+            {on && origin && !question && spoken.current.snapshot(origin) && (
+              <>
+                <button type="button" onClick={() => void continueInChat()}>
+                  Continue in chat
+                </button>
+                <small>
+                  Ends the call and adds a draft without starting an agent turn.
+                </small>
+              </>
             )}
             {question && (
               <div className={styles.question}>
@@ -666,6 +740,11 @@ function Panel() {
 }
 export default defineFacet((_host, self) => {
   self.contribute(Translations, messages.translations);
+  mentionType(self, Spoken, {
+    title: messages.message("context"),
+    icon: VoiceIcon,
+    look: { shows: () => true, component: VoiceLook },
+  });
   preferenceSection(self, {
     name: "voice",
     title: messages.message("section"),
