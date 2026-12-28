@@ -1,0 +1,7 @@
+{
+  "name": "crpier.accounts",
+  "title": "Accounts",
+  "description": "Manage installed personal integrations together without transferring credentials.",
+  "version": "0.2.1",
+  "requires": ["pi.preferences"]
+}

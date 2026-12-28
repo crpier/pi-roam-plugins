@@ -1,17 +1,23 @@
-import { google, type Row, type Call } from "./google.ts";
+import { port, slots } from "./options.ts";
+import { googleProvider, type Row, type Call } from "./google.ts";
 import { requireThat as check } from "./http.ts";
-export { configure } from "./google.ts";
+
 export const slotFor = (r: Row) =>
   ["create", "rename", "labelStatus"].includes(r.op) ? "labels" : "mail";
-const admin = ["create_label", "update_label"];
-const writes = ["create_draft", "update_message_labels"];
-const tools = [
-  "search_threads",
-  "get_message",
-  "get_thread",
-  "list_labels",
-  ...writes,
-];
+const { configure, run, testConnection } = googleProvider({
+  service: "gmail",
+  version: "0.7.0",
+  port,
+  slots,
+  tools: {
+    mail: {
+      read: ["search_threads", "get_message", "get_thread", "list_labels"],
+      write: ["create_draft", "update_message_labels"],
+    },
+    labels: { read: ["list_labels"], write: ["create_label", "update_label"] },
+  },
+});
+export { configure, testConnection };
 function summary(m: Row) {
   const data: Row = {};
   for (const k of ["id", "threadId", "subject", "sender", "snippet", "date"])
@@ -120,16 +126,14 @@ async function handle(r: Row, call: Call) {
     const end = offset + 40;
     return {
       status: "ready",
-      items: rows
-        .slice(offset, end)
-        .map((x: Row) => ({
-          id: x.labelId,
-          name: x.name.slice(0, 200),
-          messagesTotal: x.messagesTotal,
-          messagesUnread: x.messagesUnread,
-          threadsTotal: x.threadsTotal,
-          threadsUnread: x.threadsUnread,
-        })),
+      items: rows.slice(offset, end).map((x: Row) => ({
+        id: x.labelId,
+        name: x.name.slice(0, 200),
+        messagesTotal: x.messagesTotal,
+        messagesUnread: x.messagesUnread,
+        threadsTotal: x.threadsTotal,
+        threadsUnread: x.threadsUnread,
+      })),
       next: end < rows.length ? end : null,
     };
   }
@@ -194,16 +198,12 @@ async function handle(r: Row, call: Call) {
   );
   return { status: "updated", id };
 }
-export async function execute(r: Row, secret: string, signal: AbortSignal) {
+export async function execute(
+  r: Row,
+  secret: string,
+  signal: AbortSignal,
+  permitted: () => Promise<boolean>,
+) {
   const slot = slotFor(r);
-  const labels = slot === "labels";
-  return google(
-    "gmail",
-    slot,
-    secret,
-    signal,
-    labels ? [...admin, "list_labels"] : tools,
-    labels ? admin : writes,
-    (call) => handle(r, call),
-  );
+  return run(slot, secret, signal, permitted, (call) => handle(r, call));
 }

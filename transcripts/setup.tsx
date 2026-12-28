@@ -1,3 +1,6 @@
+import { Button } from "@earendil-works/elanor-react";
+import { Activity } from "./approval-form.tsx";
+import { Permissions } from "./permissions.tsx";
 import { useEffect, useRef, useState } from "react";
 import {
   useMe,
@@ -38,7 +41,8 @@ function Owner() {
     if (!api) return;
     note("");
     try {
-      const value = field.current?.value.trim() ?? "";
+      const value =
+        action === "begin" ? (field.current?.value.trim() ?? "") : "";
       if (field.current) field.current.value = "";
       if (!value && action === "begin") {
         note("Enter a Supadata API key.");
@@ -55,13 +59,15 @@ function Owner() {
       note("Setup unavailable. Reopen settings.");
     }
   }
+  const disabled = pending || !api;
   return (
-    <div style={{ padding: 16 }}>
+    <div style={{ padding: 16, overflowWrap: "anywhere" }}>
       <RowNote>
         Public video URLs go to Supadata. Automatic AI transcription can cost
         credits. Owner-only sessions with the tool enabled can use the key. Pi
         Secrets protects credentials, not cached results. Only use a trusted Pi.
       </RowNote>
+      <Activity />
       <fieldset
         disabled={pending || !api}
         style={{
@@ -74,8 +80,27 @@ function Owner() {
         <legend>Supadata API key</legend>
         {status === "configured" ? (
           <>
-            Configured ·{" "}
-            <button onClick={() => void act("remove")}>Disconnect</button>
+            <strong>Configured</strong>
+            <p>
+              Test checks the Supadata account endpoint only. No video is
+              submitted.
+            </p>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+              <Button disabled={disabled} onClick={() => void act("test")}>
+                Test connection
+              </Button>
+              <Button
+                hierarchy="secondary"
+                disabled={disabled}
+                onClick={() => void act("remove")}
+              >
+                Disconnect
+              </Button>
+            </div>
+            <Permissions slot="key" />
+            <RowNote>
+              Ready cached transcripts do not require a paid request.
+            </RowNote>
           </>
         ) : status !== "empty" ? (
           status
@@ -83,15 +108,22 @@ function Owner() {
           <>
             <input
               aria-label="Supadata API key"
-              style={{ maxWidth: "100%" }}
+              style={{
+                width: "100%",
+                boxSizing: "border-box",
+                padding: 10,
+                marginBlock: 12,
+              }}
               ref={field}
               type="password"
               autoComplete="off"
             />
-            <button onClick={() => void act("begin")}>Save key</button>
+            <Button disabled={disabled} onClick={() => void act("begin")}>
+              Save key
+            </Button>
           </>
         )}
-        <p role="status">{message}</p>
+        <p role="status">{pending ? "Working…" : message}</p>
       </fieldset>
       <RowNote>
         Disconnect removes local access, not stored transcripts, pending charges

@@ -97,7 +97,11 @@ const known = new Set();
 const sdk = dirname(require.resolve('@earendil-works/pi-roam/tsconfig.plugin.json'));
 for (const path of globSync('../plugins/*/plugin.json', {cwd: sdk})) known.add(json(resolve(sdk, path)).name);
 const requires = new Map();
-const jobs = [];
+const jobs = [
+  ['.', 'python3', '-B', 'youtube/test_video_index.py'],
+  ['.', process.execPath, 'scripts/provider-sdk.mjs'],
+  ['.', process.execPath, '--test', 'provider-sdk/provider.test.mjs', 'provider-sdk/review.test.mjs', 'provider-sdk/integrations.test.mjs'],
+];
 for (const dir of plugins) {
   jobs.push([dir, 'pi-roam', 'plugin', 'check', '.'], [dir, process.execPath, join(dirname(lib), 'tsc.js'), '--noEmit', '-p', '.']);
   try {
@@ -136,7 +140,7 @@ for (const doc of files('**/README.md')) {
 }
 
 async function run([cwd, cmd, ...args]) {
-  const label = `${cwd}: ${cmd === process.execPath ? 'tsc' : [cmd, ...args].join(' ')}`;
+  const label = `${cwd}: ${cmd === process.execPath && args[0] === join(dirname(lib), 'tsc.js') ? 'tsc' : [cmd, ...args].join(' ')}`;
   const env = {...process.env};
   if (cmd === 'npm' && args[1] === 'test:page') {
     const hook = new URL('./page-deps.mjs', import.meta.url);

@@ -1,3 +1,4 @@
+// Generated from provider-sdk/access.ts by scripts/provider-sdk.mjs. Edit the source.
 import {
   NO_THING,
   ShareList,

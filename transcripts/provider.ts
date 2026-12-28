@@ -1,17 +1,36 @@
+import { apiKey } from "./auth.ts";
 import { randomUUID } from "node:crypto";
 import { bounded, Failure, requireThat as check } from "./http.ts";
 export const slotFor = (_r: unknown) => "key";
-export async function configure(
-  _person: string,
-  _slot: string,
-  action: string,
-  value: string,
-  _signal: AbortSignal,
-): Promise<{ message: string } | { secret: string | null }> {
-  if (action === "remove") return { secret: null };
-  if (action !== "begin" || !/^\S{1,512}$/.test(value))
-    return { message: "Invalid API key" };
-  return { secret: value };
+export const configure = apiKey("key");
+// Only inspect status. Do not retain, parse or display account details.
+export async function testConnection(
+  slot: string,
+  key: string,
+  signal: AbortSignal,
+) {
+  if (slot !== "key") return "Invalid slot";
+  try {
+    const response = await fetch("https://api.supadata.ai/v1/me", {
+      headers: { "x-api-key": key, Accept: "application/json" },
+      redirect: "error",
+      signal,
+    });
+    await response.body?.cancel();
+    switch (response.status) {
+      case 200:
+        return "Connected · Supadata accepted the key. No video submitted.";
+      case 401:
+      case 403:
+        return "Access denied. Check or replace the Supadata key.";
+      case 429:
+        return "Rate limited. Check Supadata usage and try later.";
+      default:
+        return "Supadata check failed. Try later.";
+    }
+  } catch {
+    return "Could not reach Supadata. Check the network and try later.";
+  }
 }
 const video = /^[\w-]{11}$/;
 const paths = new Map([
@@ -99,22 +118,76 @@ function normalize(data: any): Transcript {
     fetchedAt: Math.floor(Date.now() / 1000),
   };
 }
+export const completeLimit = 128000;
+// One snapshot, no per-page requests. Group caption fragments with their first
+// offset so ordinary summaries fit without repeating segment metadata.
+function whole(data: Transcript, source: string, cached: boolean) {
+  const blocks: { offset: number | null; text: string }[] = [];
+  const total = data.segments.length;
+  const tooLarge = {
+    status: "too_large",
+    source,
+    total,
+    cached,
+    error: "Use cacheOnly:true without complete and follow next from cursor 0.",
+  };
+  let length = 0;
+  for (let i = 0; i < total; i += 10) {
+    const group = data.segments.slice(i, i + 10);
+    const text = group.map((s) => s.text).join(" ");
+    length += text.length;
+    if (length > completeLimit) return tooLarge;
+    blocks.push({ offset: group[0]!.offset, text });
+  }
+  const result = {
+    status: "ready",
+    complete: true,
+    source,
+    cached,
+    lang: data.lang,
+    fetchedAt: data.fetchedAt,
+    total,
+    blocks,
+    next: null,
+  };
+  return JSON.stringify(result).length <= completeLimit ? result : tooLarge;
+}
 async function handle(
-  r: { url: string; find?: string; cursor?: number },
+  r: {
+    url: string;
+    find?: string;
+    cursor?: number;
+    complete?: boolean;
+    cacheOnly?: boolean;
+    pollOnly?: boolean;
+  },
   secret: string,
   signal: AbortSignal,
   cache: Cache,
+  permitted?: () => Promise<boolean>,
+  presenceOnly = false,
 ) {
   const source = canonical(r.url),
-    { find = "", cursor = 0 } = r;
+    { find = "", cursor = 0, complete = false, cacheOnly = false } = r;
   check(
     Number.isSafeInteger(cursor) &&
       cursor >= 0 &&
       typeof find === "string" &&
-      find.length <= 150,
+      find.length <= 150 &&
+      typeof complete === "boolean" &&
+      typeof cacheOnly === "boolean" &&
+      (!complete || (!cursor && !find)),
   );
   const term = find.toLowerCase();
+  // Recheck the live grant after any local guard queue, before claiming.
+  if (signal.aborted || (permitted && !(await permitted())))
+    return { status: "permission_denied" };
+  if (presenceOnly) {
+    const row = await cache(source, "presence", "", "");
+    return { status: row.state === "ready" ? "ready" : "not_ready" };
+  }
   function page(data: Transcript, cached: boolean) {
+    if (complete) return whole(data, source, cached);
     const segments = [];
     let next: number | null = null,
       size = 0;
@@ -141,10 +214,17 @@ async function handle(
   // Commit an owner-scoped, unique submission claim before the billable call.
   const claim = "submitting:" + randomUUID(),
     pending = { status: "pending", retryAfterSeconds: 5 };
-  const { state, value } = cursor
-    ? await cache(source, "read", "", "")
-    : await cache(source, "", claim, String(Date.now()));
+  const { state, value } =
+    cursor || cacheOnly || r.pollOnly
+      ? await cache(source, "read", "", "")
+      : await cache(source, "", claim, String(Date.now()));
   if (state === "ready") return page(JSON.parse(value), true);
+  if (cacheOnly)
+    return {
+      status: "not_cached",
+      jobSaved: state === "poll",
+      error: "No ready transcript in this cache. No provider request made.",
+    };
   if (
     state.startsWith("submitting:") &&
     state !== claim &&
@@ -208,9 +288,10 @@ export async function execute(
   secret: string,
   signal: AbortSignal,
   cache: Cache,
+  permitted?: () => Promise<boolean>,
 ) {
   try {
-    return JSON.stringify(await handle(r, secret, signal, cache));
+    return JSON.stringify(await handle(r, secret, signal, cache, permitted));
   } catch (e) {
     return JSON.stringify({
       error:
@@ -219,4 +300,38 @@ export async function execute(
           : "Transcript unavailable; submission may be billable. No automatic retry.",
     });
   }
+}
+
+// Same canonicalization and exclusion/legacy gate as a normal read. No secret,
+// no transcript body and no acquisition fallback, even on a guard error.
+export async function availability(
+  ids: unknown,
+  signal: AbortSignal,
+  cache: Cache,
+) {
+  if (
+    !Array.isArray(ids) ||
+    ids.length < 1 ||
+    ids.length > 10 ||
+    !ids.every((id) => typeof id === "string" && video.test(id))
+  )
+    return JSON.stringify({ status: "invalid_request" });
+  const states = [];
+  for (const url of ids) {
+    signal.throwIfAborted();
+    const result = await handle(
+      { url, cacheOnly: true },
+      "",
+      signal,
+      cache,
+      undefined,
+      true,
+    );
+    states.push(
+      result.status === "ready" || result.status === "not_ready"
+        ? result.status
+        : "unknown",
+    );
+  }
+  return JSON.stringify({ status: "ready", states });
 }
