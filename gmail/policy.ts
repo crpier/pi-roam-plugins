@@ -1,30 +1,16 @@
+import { mode, ruleSet } from "./rules.ts";
+export { mode };
 export const controls = [
+  { slot: "mail", id: "scheduled:read", label: "Read mail and labels" },
+  { slot: "mail", id: "scheduled:label", label: "Apply a label" },
+  { slot: "mail", id: "scheduled:archive", label: "Archive a message" },
+
   { slot: "mail", id: "draft", label: "Create unsent drafts" },
   { slot: "mail", id: "file", label: "Archive and apply or remove labels" },
   { slot: "labels", id: "manage", label: "Create and rename labels" },
 ] as const;
 
-export function validRules(slot: string, rules: unknown): rules is string[] {
-  if (!Array.isArray(rules)) return false;
-  const known = controls
-    .filter((c) => c.slot === slot)
-    .map((c) => c.id as string);
-  const ids = rules.map((r) =>
-    typeof r === "string" ? r.replace(/^ask:/, "") : "",
-  );
-  return (
-    known.length > 0 &&
-    new Set(ids).size === ids.length &&
-    ids.every((id) => known.includes(id))
-  );
-}
-export function mode(rules: string[], id: string) {
-  return rules.includes(id)
-    ? "allow"
-    : rules.includes("ask:" + id)
-      ? "ask"
-      : "never";
-}
+export const validRules = ruleSet(controls);
 export function decision(slot: string, op: unknown, rules: unknown) {
   if (!validRules(slot, rules)) return "never";
   switch (op) {
@@ -78,3 +64,31 @@ export const successStatuses = [
   "ready",
   "draft_created",
 ];
+
+export const defaults = (_slot: string): string[] => [];
+
+export function scheduledDecision(slot: string, op: unknown, rules: unknown) {
+  if (!validRules(slot, rules)) return "never";
+  if (
+    slot === "mail" &&
+    typeof op === "string" &&
+    ["status", "ids", "search", "labels", "thread", "read"].includes(op) &&
+    rules.includes("scheduled:read")
+  )
+    return "allow";
+  if (
+    slot === "mail" &&
+    typeof op === "string" &&
+    ["label"].includes(op) &&
+    rules.includes("scheduled:label")
+  )
+    return "allow";
+  if (
+    slot === "mail" &&
+    typeof op === "string" &&
+    ["archive"].includes(op) &&
+    rules.includes("scheduled:archive")
+  )
+    return "allow";
+  return "never";
+}

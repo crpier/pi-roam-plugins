@@ -30,3 +30,7 @@ The review preview lives in server memory for at most five minutes and cannot re
 5. Disconnect in settings to forget a local grant. To revoke access at Google, manage connected apps there. A shared client may affect other grants. Pi Secrets protects credentials at rest, not against other trusted code running as Pi. Review Workspace data retention requirements before use; disconnection does not scrub chats or backups.
 
 **Test connection** in settings checks Google authentication and MCP tool discovery only. It does not read personal content or test write access. For failures, check `diagnostic.stage` and any recognized `reason` and `service` in the tool result. HTTP 403 by itself does not imply a disabled API. Never repeat an uncertain change.
+
+## Permissions and activity
+
+Scheduler permissions for reading mail, applying labels and archiving are independent. Unlabel, combined file, draft and label administration cannot run in the background. Scheduled access is off by default and is a separate opt-in for all owner Scheduler runs in owner-only sessions. Other plugin and agent inputs are blocked. A five-minute Ask card grants one request only. Activity retains up to 50 calls (metadata only) per owner in this plugin, including across disconnects.

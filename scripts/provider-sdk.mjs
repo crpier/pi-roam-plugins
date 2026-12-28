@@ -6,12 +6,18 @@ const common = ["access", "owner", "http", "auth"];
 const google = [
   ...common,
   "google-errors",
+  "server",
+  "setup.tsx",
   "google-auth",
   "google",
   "google-controls.tsx",
 ];
 const reviewed = [
   "review",
+  "origin",
+  "rules",
+  "permissions.tsx",
+  "overview.tsx",
   "review-contract",
   "review-server",
   "review-worker",
@@ -19,8 +25,8 @@ const reviewed = [
 ];
 const targets = {
   gmail: [...google, ...reviewed],
-  calendar: google,
-  transcripts: common,
+  calendar: [...google, ...reviewed],
+  transcripts: [...common, ...reviewed],
 };
 const write = process.argv[2] === "--write";
 if (process.argv.length !== (write ? 3 : 2))

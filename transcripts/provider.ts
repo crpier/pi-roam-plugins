@@ -3,6 +3,35 @@ import { randomUUID } from "node:crypto";
 import { bounded, Failure, requireThat as check } from "./http.ts";
 export const slotFor = (_r: unknown) => "key";
 export const configure = apiKey("key");
+// Only inspect status. Do not retain, parse or display account details.
+export async function testConnection(
+  slot: string,
+  key: string,
+  signal: AbortSignal,
+) {
+  if (slot !== "key") return "Invalid slot";
+  try {
+    const response = await fetch("https://api.supadata.ai/v1/me", {
+      headers: { "x-api-key": key, Accept: "application/json" },
+      redirect: "error",
+      signal,
+    });
+    await response.body?.cancel();
+    switch (response.status) {
+      case 200:
+        return "Connected · Supadata accepted the key. No video submitted.";
+      case 401:
+      case 403:
+        return "Access denied. Check or replace the Supadata key.";
+      case 429:
+        return "Rate limited. Check Supadata usage and try later.";
+      default:
+        return "Supadata check failed. Try later.";
+    }
+  } catch {
+    return "Could not reach Supadata. Check the network and try later.";
+  }
+}
 const video = /^[\w-]{11}$/;
 const paths = new Map([
   ["x.com", /^\/\w+\/status\/\d+$/],
@@ -130,10 +159,12 @@ async function handle(
     cursor?: number;
     complete?: boolean;
     cacheOnly?: boolean;
+    pollOnly?: boolean;
   },
   secret: string,
   signal: AbortSignal,
   cache: Cache,
+  permitted?: () => Promise<boolean>,
 ) {
   const source = canonical(r.url),
     { find = "", cursor = 0, complete = false, cacheOnly = false } = r;
@@ -147,6 +178,9 @@ async function handle(
       (!complete || (!cursor && !find)),
   );
   const term = find.toLowerCase();
+  // Recheck the live grant after any local guard queue, before claiming.
+  if (signal.aborted || (permitted && !(await permitted())))
+    return { status: "permission_denied" };
   function page(data: Transcript, cached: boolean) {
     if (complete) return whole(data, source, cached);
     const segments = [];
@@ -176,13 +210,14 @@ async function handle(
   const claim = "submitting:" + randomUUID(),
     pending = { status: "pending", retryAfterSeconds: 5 };
   const { state, value } =
-    cursor || cacheOnly
+    cursor || cacheOnly || r.pollOnly
       ? await cache(source, "read", "", "")
       : await cache(source, "", claim, String(Date.now()));
   if (state === "ready") return page(JSON.parse(value), true);
   if (cacheOnly)
     return {
       status: "not_cached",
+      jobSaved: state === "poll",
       error: "No ready transcript in this cache. No provider request made.",
     };
   if (
@@ -248,9 +283,10 @@ export async function execute(
   secret: string,
   signal: AbortSignal,
   cache: Cache,
+  permitted?: () => Promise<boolean>,
 ) {
   try {
-    return JSON.stringify(await handle(r, secret, signal, cache));
+    return JSON.stringify(await handle(r, secret, signal, cache, permitted));
   } catch (e) {
     return JSON.stringify({
       error:

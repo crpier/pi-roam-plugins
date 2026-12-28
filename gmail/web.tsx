@@ -1,3 +1,4 @@
+import { Overview } from "./overview.tsx";
 import { requestForm } from "@earendil-works/pi-roam/v1/web";
 import { Consent } from "./approval.ts";
 import { ApprovalForm } from "./approval-form.tsx";
@@ -25,7 +26,7 @@ export default defineFacet((_host, self) => {
     name: "raccoon-gmail",
     title: words.message("title"),
     icon: DescriptionIcon,
-    component: Setup,
+    component: Object.assign(Setup, { Overview }),
   });
   self.contribute(Translations, words.translations);
   switchesPage(self, Gmail, {

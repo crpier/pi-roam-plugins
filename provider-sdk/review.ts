@@ -127,6 +127,13 @@ const failures = new Set([
   "expired",
   "review_unavailable",
   "batch_requires_single",
+  "pending",
+  "blocked",
+  "guard_unavailable",
+  "not_cached",
+  "too_large",
+  "stale",
+  "not_personal",
 ]);
 
 // Instantiate once per server facet. Trusted adapter closures carry the owner and
@@ -136,6 +143,7 @@ export function reviewFlow(config: {
   operations: readonly string[];
   successStatuses: readonly string[];
   defaultOperation?: string;
+  maxResult?: number;
 }) {
   const store = reviews(config.lifetime);
   const known = new Set(config.operations);
@@ -227,7 +235,7 @@ export function reviewFlow(config: {
     }
     try {
       const result = await perform();
-      if (result.length > 32000) throw Error();
+      if (result.length > (config.maxResult ?? 32000)) throw Error();
       const code = JSON.parse(result).status;
       // 'ask' is internal protocol, not a status a provider can manufacture.
       if (!dispatched && code === "ask") return result;

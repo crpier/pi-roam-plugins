@@ -139,3 +139,117 @@ for (const [id, viewport] of [
       }
     },
   );
+for (const viewport of [DESKTOP, PHONE])
+  test(
+    `Accounts overview and transcript permissions ${viewport === PHONE ? "mobile" : "desktop"}`,
+    { skip: !process.env.CHROMIUM_BIN },
+    async (t) => {
+      const tmp = await mkdtemp(resolve(tmpdir(), "accounts-test-"));
+      t.after(() => rm(tmp, { recursive: true, force: true }));
+      const plugins = [];
+      for (const id of ["accounts", "gmail", "calendar", "transcripts"]) {
+        const plugin = resolve(tmp, id);
+        plugins.push(plugin);
+        await cp(resolve(import.meta.dirname, "..", id), plugin, {
+          recursive: true,
+          filter: (f) => !f.endsWith("/node_modules"),
+        });
+        if (id === "transcripts") {
+          const provider = resolve(plugin, "provider.ts");
+          await writeFile(
+            provider,
+            (await readFile(provider, "utf8")).replace(
+              "export async function testConnection(",
+              `export async function testConnection(){return 'Checked synthetic key'} async function original(`,
+            ),
+          );
+        }
+        if (id !== "accounts") {
+          const file = resolve(plugin, "server.ts");
+          await writeFile(
+            file,
+            (await readFile(file, "utf8")).replace(
+              "await index.activity({ person, line: null }, ctx)",
+              `[{id:'1',at:10,operation:'${id === "transcripts" ? "cache" : "status"}',rule:'allow',outcome:'completed'}]`,
+            ),
+          );
+        }
+      }
+      const page = await openPage({ plugins, as: owner, viewport }, ctx);
+      const b = page.browser;
+      try {
+        const wait = async (code) => {
+          for (let i = 0; i < 80; i++) {
+            if (await b.evaluate(code)) return;
+            await delay(100);
+          }
+          throw Error(code);
+        };
+        const click = (label) =>
+          b.evaluate(
+            `Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('${label}')).click()`,
+          );
+        await page.open("/?modal=pi.chrome.me/crpier-accounts");
+        await wait(
+          `document.body.innerText.split('Not configured').length===4`,
+        );
+        await click("Show recent activity");
+        await wait(
+          `document.body.innerText.includes('Video Transcripts · cache')&&document.body.innerText.includes('Gmail · status')`,
+        );
+        await b.evaluate(
+          `(()=>{const s=document.querySelector('select[aria-label="Operation"]');s.value='cache';s.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+        );
+        await wait(
+          `!document.body.innerText.includes('Gmail · status')&&document.body.innerText.includes('Video Transcripts · cache')`,
+        );
+        await b.evaluate(
+          `Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Supadata API key')).click()`,
+        );
+        await wait(
+          `!!document.querySelector('input[aria-label="Supadata API key"]')`,
+        );
+        await b.evaluate(
+          `document.querySelector('input[aria-label="Supadata API key"]').value='fixture'`,
+        );
+        await click("Save key");
+        await wait(`document.body.innerText.includes('Scheduled access')`);
+        await click("Test connection");
+        await wait(`document.body.innerText.includes('Checked synthetic key')`);
+        await b.evaluate(`document.querySelector('fieldset summary').click()`);
+        assert.equal(
+          await b.evaluate(`document.querySelector('fieldset select').value`),
+          "ask",
+        );
+        assert.equal(
+          await b.evaluate(
+            `document.querySelector('fieldset input[type=checkbox]').checked`,
+          ),
+          false,
+        );
+        await b.evaluate(
+          `document.querySelector('fieldset input[type=checkbox]').click()`,
+        );
+        await wait(
+          `document.querySelector('fieldset summary').textContent.includes('1 allowed')`,
+        );
+        assert.ok(
+          await b.evaluate(
+            `document.querySelector('fieldset').scrollWidth<=document.querySelector('fieldset').clientWidth+1`,
+          ),
+        );
+        await click("All accounts");
+        await wait(`document.body.innerText.includes('Configured')`);
+      } catch (e) {
+        console.error(
+          await b.evaluate(
+            `JSON.stringify([location.search,document.body.innerText.slice(-650),Array.from(document.querySelectorAll('button,[role]')).map(x=>x.role||x.tagName).slice(-20)])`,
+          ),
+          b.errors,
+        );
+        throw e;
+      } finally {
+        await page.close(ctx);
+      }
+    },
+  );

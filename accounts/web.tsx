@@ -1,3 +1,4 @@
+import { Summary } from "./summary.tsx";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import {
   DescriptionIcon,
@@ -42,28 +43,11 @@ function Accounts({ piece, onPiece }: PreferenceSectionProps) {
     );
   }
   return (
-    <div style={{ display: "grid", gap: 12, padding: 16 }}>
-      <RowNote>
-        Choose an installed service to check its connection or change access.
-        Each plugin keeps its own credentials.
-      </RowNote>
-      {entries.map(({ name, title, auth }) => (
-        <button
-          key={name}
-          onClick={() => onPiece([name], "replace")}
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            justifyContent: "space-between",
-            gap: 8,
-            padding: 14,
-          }}
-        >
-          <strong>{title}</strong>
-          <span>{auth} →</span>
-        </button>
-      ))}
-    </div>
+    <Summary
+      key={me.person}
+      entries={entries}
+      select={(name) => onPiece([name], "replace")}
+    />
   );
 }
 export default defineFacet((_host, self) => {

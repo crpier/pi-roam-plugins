@@ -18,3 +18,7 @@ Owner-requested tasks. `tools.raccoon__calendar__tools__read` returns JSON in `d
 5. Disconnect in settings to forget a local grant. To revoke access at Google, manage connected apps there. A shared client may affect other grants. Pi Secrets protects credentials at rest, not against other trusted code running as Pi. Review Workspace data retention requirements before use; disconnection does not scrub chats or backups.
 
 **Test connection** in settings checks Google authentication and MCP tool discovery only. It does not read personal content or test write access. For failures, check `diagnostic.stage` and any recognized `reason` and `service` in the tool result. HTTP 403 by itself does not imply a disabled API. Never repeat an uncertain change.
+
+## Permissions and activity
+
+Creating and editing events now default to Ask, independently configurable under the event grant. Only reads are eligible for scheduled access. Scheduled access is off by default and is a separate opt-in for all owner Scheduler runs in owner-only sessions. Other plugin and agent inputs are blocked. A five-minute Ask card grants one request only. Activity retains up to 50 calls (metadata only) per owner in this plugin, including across disconnects.

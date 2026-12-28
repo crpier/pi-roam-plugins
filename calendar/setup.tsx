@@ -1,4 +1,6 @@
+// Generated from provider-sdk/setup.tsx by scripts/provider-sdk.mjs. Edit the source.
 import { GoogleControls } from "./google-controls.tsx";
+import { Activity } from "./approval-form.tsx";
 import { useEffect, useState } from "react";
 import {
   useMe,
@@ -7,6 +9,7 @@ import {
   RowNote,
 } from "@earendil-works/pi-roam/v1/web";
 import { accountSetup } from "./contract.ts";
+import { Permissions } from "./permissions.tsx";
 import { slots, port } from "./options.ts";
 export function Setup() {
   const me = useMe();
@@ -19,15 +22,24 @@ export function Setup() {
       </RowNote>
       {port !== 0 && (
         <RowNote>
-          Choose your Google Desktop OAuth client JSON. Google redirects to
-          127.0.0.1:{port} on the Pi. On a remote Pi, the return page may not
-          load. Paste its address here instead. Use the same Google account for
-          every grant in this plugin. Account identity is not checked. Finish
-          within five minutes.
+          <a
+            href="https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Set up Google Personal mode
+          </a>
+          . Enable the service API and its MCP server in the same project.
+          Choose a Desktop OAuth client with AI access enabled and download its
+          JSON. Google redirects to 127.0.0.1:{port} on the Pi. On a remote Pi,
+          the return page may not load. Paste its address here instead. Use the
+          same Google account for every grant in this plugin. Account identity
+          is not checked. Finish within five minutes.
         </RowNote>
       )}
+      <Activity key={me.person} />
       {slots.map((slot) => (
-        <Connection key={slot.id} slot={slot} />
+        <Connection key={me.person + slot.id} slot={slot} />
       ))}
       <RowNote>
         Disconnect removes local access, not history, cached data or the
@@ -107,6 +119,8 @@ function Connection({ slot }: { slot: (typeof slots)[number] }) {
       disabled={pending || !api}
       pending={pending}
       act={act}
-    />
+    >
+      <Permissions slot={slot.id} />
+    </GoogleControls>
   );
 }

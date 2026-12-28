@@ -1,3 +1,4 @@
+// Generated from provider-sdk/setup.tsx by scripts/provider-sdk.mjs. Edit the source.
 import { GoogleControls } from "./google-controls.tsx";
 import { Activity } from "./approval-form.tsx";
 import { useEffect, useState } from "react";
@@ -8,7 +9,7 @@ import {
   RowNote,
 } from "@earendil-works/pi-roam/v1/web";
 import { accountSetup } from "./contract.ts";
-import { controls, mode, validRules } from "./policy.ts";
+import { Permissions } from "./permissions.tsx";
 import { slots, port } from "./options.ts";
 export function Setup() {
   const me = useMe();
@@ -21,11 +22,19 @@ export function Setup() {
       </RowNote>
       {port !== 0 && (
         <RowNote>
-          Choose your Google Desktop OAuth client JSON. Google redirects to
-          127.0.0.1:{port} on the Pi. On a remote Pi, the return page may not
-          load. Paste its address here instead. Use the same Google account for
-          every grant in this plugin. Account identity is not checked. Finish
-          within five minutes.
+          <a
+            href="https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Set up Google Personal mode
+          </a>
+          . Enable the service API and its MCP server in the same project.
+          Choose a Desktop OAuth client with AI access enabled and download its
+          JSON. Google redirects to 127.0.0.1:{port} on the Pi. On a remote Pi,
+          the return page may not load. Paste its address here instead. Use the
+          same Google account for every grant in this plugin. Account identity
+          is not checked. Finish within five minutes.
         </RowNote>
       )}
       <Activity key={me.person} />
@@ -113,93 +122,5 @@ function Connection({ slot }: { slot: (typeof slots)[number] }) {
     >
       <Permissions slot={slot.id} />
     </GoogleControls>
-  );
-}
-function Permissions({ slot }: { slot: string }) {
-  const state = useHeld(accountSetup, {}, [] as const);
-  const held = state.kind === "ready" ? state.held : undefined;
-  const api = held?.plain;
-  const { run, overlap, pending } = useAction(held);
-  const [policy, setPolicy] = useState<{
-    revision: string;
-    rules: string[];
-  } | null>();
-  function display(value: string) {
-    try {
-      const p = JSON.parse(value);
-      if (
-        typeof p.revision === "string" &&
-        p.revision &&
-        validRules(slot, p.rules)
-      )
-        return setPolicy(p);
-    } catch {}
-    setPolicy(null);
-  }
-  useEffect(() => {
-    if (!api) return;
-    let live = true;
-    void overlap((c) =>
-      api.configure({ slot, action: "permissions", value: "" }, c),
-    ).then((r) => {
-      if (live) display(r.kind === "done" ? r.value : "");
-    });
-    return () => {
-      live = false;
-    };
-  }, [api, slot, overlap]);
-  if (!policy)
-    return (
-      <p role="status">
-        {policy === null
-          ? "Permissions unavailable. Reopen settings."
-          : "Loading permissions…"}
-      </p>
-    );
-  async function toggle(id: string, choice: string) {
-    if (!api || !policy) return;
-    const rules = policy.rules.filter((x) => x !== id && x !== "ask:" + id);
-    if (choice !== "never") rules.push(choice === "ask" ? "ask:" + id : id);
-    const value = JSON.stringify({ revision: policy.revision, rules });
-    try {
-      const r = await run((c) =>
-        api.configure({ slot, action: "permissions", value }, c),
-      );
-      display(r.kind === "done" ? r.value : "");
-    } catch {
-      setPolicy(null);
-    }
-  }
-  return (
-    <div>
-      <p>
-        Ask requires one approval per change. Allow needs no further
-        confirmation.
-      </p>
-      {controls
-        .filter((c) => c.slot === slot)
-        .map((c) => (
-          <label
-            key={c.id}
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              gap: 12,
-              marginBlock: 8,
-            }}
-          >
-            {c.label}
-            <select
-              value={mode(policy.rules, c.id)}
-              disabled={!api || pending}
-              onChange={(e) => void toggle(c.id, e.currentTarget.value)}
-            >
-              <option value="never">Never</option>
-              <option value="ask">Ask</option>
-              <option value="allow">Allow</option>
-            </select>
-          </label>
-        ))}
-    </div>
   );
 }

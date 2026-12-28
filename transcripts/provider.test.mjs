@@ -114,3 +114,43 @@ test("an ambiguous submission remains blocked across complete and paged reads", 
   assert.match((await read({})).error, /unconfirmed/);
   assert.equal(fetch.mock.callCount(), 1);
 });
+test("poll-only never claims; revoked grant stops before lookup; saved job is resumed without resubmitting", async (t) => {
+  let state = "",
+    value = "",
+    writes = 0;
+  const cache = async (_, expected, next, data) => {
+    if (expected === state) {
+      writes++;
+      value = data;
+      state = next;
+    }
+    return { state, value };
+  };
+  const read = async (opts, allowed = true) =>
+    JSON.parse(
+      await execute(
+        { url, ...opts },
+        "fixture",
+        new AbortController().signal,
+        cache,
+        async () => allowed,
+      ),
+    );
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ status: "completed", result: { content: "ok" } }),
+  );
+  assert.equal((await read({}, false)).status, "permission_denied");
+  assert.ok((await read({ pollOnly: true })).error);
+  assert.equal(writes, 0);
+  assert.equal(fetch.mock.callCount(), 0);
+  state = "poll";
+  value = "fixture-job";
+  assert.equal((await read({ cacheOnly: true })).jobSaved, true);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal((await read({ pollOnly: true })).status, "ready");
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(
+    fetch.mock.calls[0].arguments[0],
+    "https://api.supadata.ai/v1/transcript/fixture-job",
+  );
+});

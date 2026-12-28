@@ -1,3 +1,4 @@
+import { origin } from "./origin.ts";
 import { change } from "./batch.ts";
 import { Consent } from "./approval.ts";
 import { requestChange } from "./review-worker.ts";
@@ -30,7 +31,7 @@ const blocked =
 function part(
   allowed: () => boolean,
   workspace: WorkspaceId,
-  read: (input: object, ctx: Context) => Promise<string>,
+  send: (input: object, ctx: Context) => Promise<string>,
 ) {
   const check = async (context: Context) =>
     allowed() && (await ownerOnly(workspace, context)) && allowed();
@@ -57,7 +58,17 @@ function part(
           offset: opt(int({ min: 0 })),
         }),
         structuredOutputSchema: obj({ data: str() }),
-        execute: async (input, _api, context) => {
+        execute: async (input, api, context) => {
+          const source = await api.commit(
+            (tx) => origin(tx, api.conversationId),
+            context,
+          );
+          if (!source)
+            throw forbidden(
+              "A direct owner request or an authorized scheduler run is required.",
+            );
+          const read = (args: object, ctx: Context) =>
+            send({ source, args }, ctx);
           if (!(await check(context))) throw forbidden(blocked);
           if (
             ![
@@ -91,7 +102,17 @@ function part(
           body: opt(str({ max: 8000 })),
         }),
         structuredOutputSchema: obj({ data: str() }),
-        execute: async (input, _api, context) => {
+        execute: async (input, api, context) => {
+          const source = await api.commit(
+            (tx) => origin(tx, api.conversationId),
+            context,
+          );
+          if (!source)
+            throw forbidden(
+              "A direct owner request or an authorized scheduler run is required.",
+            );
+          const read = (args: object, ctx: Context) =>
+            send({ source, args }, ctx);
           if (
             !(await check(context)) ||
             ![

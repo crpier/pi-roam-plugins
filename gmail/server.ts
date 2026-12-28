@@ -1,3 +1,4 @@
+// Generated from provider-sdk/server.ts by scripts/provider-sdk.mjs. Edit the source.
 import { randomUUID } from "node:crypto";
 import { Consent } from "./approval.ts";
 import { recent, reviewFlow } from "./review.ts";
@@ -7,7 +8,14 @@ import {
   activityTable,
   waitForReview,
 } from "./review-server.ts";
-import { decision, operations, successStatuses, validRules } from "./policy.ts";
+import {
+  decision,
+  scheduledDecision,
+  defaults,
+  operations,
+  successStatuses,
+  validRules,
+} from "./policy.ts";
 import {
   defineFacet,
   PersonId,
@@ -136,7 +144,7 @@ export default defineFacet((host, facet) => {
               return { revision: prev.revision, rules: prev.rules };
             const next = {
               revision: randomUUID(),
-              rules: revision ? rules : [],
+              rules: revision ? rules : defaults(slot),
             };
             tx.put(permissions, { ...key, ...next });
             return next;
@@ -150,7 +158,7 @@ export default defineFacet((host, facet) => {
               thing: r.thing,
               token: r.token,
               revision: policy?.revision ?? "",
-              rules: policy?.rules ?? [],
+              rules: policy?.rules ?? defaults(input.slot),
             };
           }, ctx),
         select: ({ person, slot, thing, token }, ctx) =>
@@ -305,7 +313,21 @@ export default defineFacet((host, facet) => {
             (await sessionOwner(workspace, ctx));
           const person = await check();
           if (!person) throw forbidden("Owner-only session required");
-          const result = await review.run(raw, {
+          // Only the trusted worker constructs this envelope. Do not infer the origin
+          // from provider arguments, model text, a workspace name or an owner-only ACL.
+          const envelope = JSON.parse(raw);
+          const source = envelope?.source;
+          if (
+            source?.person !== person ||
+            !["interactive", "scheduled"].includes(source.kind) ||
+            !envelope.args ||
+            typeof envelope.args !== "object"
+          )
+            throw forbidden("Unknown run origin");
+          const scheduled = source.kind === "scheduled";
+          if (scheduled && "resume" in envelope.args)
+            throw forbidden("No scheduled approvals");
+          const result = await review.run(JSON.stringify(envelope.args), {
             scope: { person, workspace, thing },
             authorized: async () => (await check()) === person,
             lookup: async (input) => {
@@ -317,11 +339,28 @@ export default defineFacet((host, facet) => {
                   (await until(account.thing, (id) => id !== "", ctx))
               )
                 return null;
-              return { ...ref, rule: decision(slot, input.op, ref.rules) };
+              return {
+                ...ref,
+                rule: scheduled
+                  ? scheduledDecision(
+                      slot,
+                      input.op === undefined ? "status" : input.op,
+                      ref.rules,
+                    )
+                  : decision(slot, input.op, ref.rules),
+              };
             },
             wait: (request, expires) => waitForReview(ctx, request, expires),
             record: async (line) => {
-              await index.activity({ person, line }, ctx);
+              await index.activity(
+                {
+                  person,
+                  line: scheduled
+                    ? { ...line, operation: "scheduled:" + line.operation }
+                    : line,
+                },
+                ctx,
+              );
             },
             dispatch: async (input, ref, beforeWrite) => {
               const timeout = AbortSignal.timeout(60000);
