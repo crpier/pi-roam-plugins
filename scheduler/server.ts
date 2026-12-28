@@ -23,7 +23,8 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { Scheduler } from "./contract.ts";
-import { busy, deliver, PermanentDeliveryError, workspaceOf } from "./delivery.ts";
+import { hasTime, IDLE_MS, targets } from "./idle.ts";
+import { compactIdle, busy, deliver, PermanentDeliveryError, workspaceOf } from "./delivery.ts";
 import { create, iso, type Job, message, parse, record, requestId, update, view } from "./jobs.ts";
 import { schedulerPlugin } from "./plugin.ts";
 import { installZones, ZoneStore } from "./zone-server.ts";
@@ -32,7 +33,7 @@ const Store = schedulerPlugin.local("store", {
 	version: 1,
 	params: {},
 	members: {
-		hasFuture: method(obj({ session: SessionId }), bool()),
+		arm: method(obj({ session: SessionId, answer: int() }), bool()),
 		invoke: method(obj({ session: SessionId, person: str(), op: str(), args: str() }), str()),
 	},
 });
@@ -41,6 +42,12 @@ const Rows = schedulerPlugin.table("schedules", {
 	columns: { id: str(), owner: str(), wake: int(), data: str() },
 	key: ["id"],
 	indexes: { by_owner: ["owner"], by_wake: ["wake"] },
+});
+const Pending = schedulerPlugin.table("pending-compactions", {
+	version: 1,
+	columns: { session: SessionId, answer: int(), wake: int() },
+	key: ["session"],
+	indexes: { by_wake: ["wake"] },
 });
 const off = Number.MAX_SAFE_INTEGER;
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -51,7 +58,7 @@ export default defineFacet((host) => {
 		(_params, _principal, { session }, self) => {
 			const store = self.get(Store, {});
 			return {
-				hasFuture: (_, ctx) => store.hasFuture({ session }, ctx),
+				arm: ({ answer }, ctx) => store.arm({ session, answer }, ctx),
 				invoke: (args, ctx) => store.invoke({ ...args, session }, ctx),
 			};
 		},
@@ -149,24 +156,61 @@ export default defineFacet((host) => {
 				await sleep(100, ctx);
 			}
 		});
+		const pending = self.table(Pending);
+		const checks = self.query(
+			pending,
+			query(Pending)
+				.orderBy((r) => r.wake, "asc")
+				.orderBy((r) => r.session, "asc"),
+			1,
+		);
+		async function nextPrompt(tx: Tx, session: SessionId) {
+			for await (const row of tx.rows(
+				rows,
+				query(Rows)
+					.where((r) => lt(r.wake, off))
+					.orderBy((r) => r.wake, "asc")
+					.orderBy((r) => r.id, "asc"),
+			)) {
+				if (targets(JSON.parse(row.data), session)) return row.wake;
+			}
+			return undefined;
+		}
+		// Separate routine: waking a cold session must never delay prompt delivery.
+		self.onLive(async (ctx) => {
+			while (!ctx.abortSignal?.aborted) {
+				const [check] = await until(checks, (q) => q.length > 0, ctx);
+				if (!check) continue;
+				const { session, answer, wake } = check;
+				const remaining = wake - Date.now();
+				if (remaining > 0) {
+					await sleep(Math.min(remaining, 5000), ctx);
+					continue;
+				}
+				const eligible = await self.tx(async (tx) => {
+					const current = await tx.get(pending, { session });
+					if (current?.answer !== answer || current.wake !== wake) return false;
+					const next = await nextPrompt(tx, session);
+					return hasTime(next, Date.now());
+				}, ctx);
+				if (eligible) await compactIdle(runtime.value.host, session, answer);
+				await self.tx(async (tx) => {
+					const current = await tx.get(pending, { session });
+					if (current?.answer === answer && current.wake === wake) tx.delete(pending, { session });
+				}, ctx);
+				await sleep(100, ctx);
+			}
+		});
 		return {
-			hasFuture: ({ session }, ctx) =>
+			arm: ({ session, answer }, ctx) =>
 				self.tx(async (tx) => {
+					const prior = await tx.get(pending, { session });
+					if (prior && prior.answer >= answer) return false;
+					const next = await nextPrompt(tx, session);
 					const now = Date.now();
-					for await (const row of tx.rows(
-						rows,
-						query(Rows).where((r) => lt(r.wake, off)),
-					)) {
-						const job: Job = JSON.parse(row.data);
-						if (
-							job.state === "active" &&
-							job.due > now &&
-							job.target.type === "existing_session" &&
-							job.target.session_id === session
-						)
-							return true;
-					}
-					return false;
+					if (next === undefined || next <= now) return false;
+					tx.put(pending, { session, answer, wake: now + IDLE_MS });
+					return true;
 				}, ctx),
 			invoke: async ({ person, session, op, args }, ctx) => {
 				if (checkValue(PersonId, person) !== undefined) throw invalid("args", "Invalid scheduler owner");

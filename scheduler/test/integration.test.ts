@@ -1,3 +1,4 @@
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -25,10 +26,14 @@ it(
 	{ timeout: 30_000 },
 	async (t) => {
 		// Scheduler must deliver without Transcript or the apps that require it.
-		const server = await testServer({
-			leaveOut: ["transcript", "coding", "onboarding"],
-			plugins: [ROOT, TEST_MODEL_PROVIDER], idleMs: 30_000,
-		}, context);
+		const server = await testServer(
+			{
+				leaveOut: ["transcript", "coding", "onboarding"],
+				plugins: [ROOT, TEST_MODEL_PROVIDER],
+				idleMs: 30_000,
+			},
+			context,
+		);
 		t.after(() => server.close(context));
 		const by = await owner(server, context);
 		const { host } = server;
@@ -126,3 +131,68 @@ it(
 		}
 	},
 );
+
+it("uses native compaction after a large answer with a future prompt here", { timeout: 30000 }, async (t) => {
+	// Lower the threshold below native auto-compaction and accelerate the idle clock in a disposable copy of the plugin.
+	const plugin = await mkdtemp(`${ROOT}../idle-test-`);
+	t.after(() => rm(plugin, { recursive: true, force: true }));
+	await cp(ROOT, plugin, { recursive: true, filter: (path) => !path.endsWith("node_modules") });
+	const file = `${plugin}/idle.ts`;
+	await writeFile(file, (await readFile(file, "utf8")).replace("30 * 60_000", "1800").replace("80_000", "25_000"));
+	const server = await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER] }, context);
+	t.after(() => server.close(context));
+	const by = await owner(server, context);
+	const { host } = server;
+	const things = await host.get(Things, {}, context);
+	const workspace = await things.pi({}, context);
+	// Use a real session worker, including its SessionControl and activity reporter. Only the model is fake.
+	const provider = await testModelProvider(
+		server,
+		{
+			workspace,
+			by,
+			script: [
+				"initial",
+				callAnswer("schedule_message", {
+					name: "Metrics",
+					prompt: "Check metrics",
+					target: { type: "current_session" },
+					schedule: { type: "once", at: new Date(Date.now() + 3600000).toISOString() },
+				}),
+				"scheduled",
+				"reset",
+				"not compacted",
+			],
+		},
+		context,
+	);
+	const made = await makeWorkspace(
+		things,
+		SessionWorkspace,
+		{
+			workspace,
+			name: "Metrics",
+			by: { kind: "person", person: by.person },
+			input: { model: { provider, model: "faux-1" as ModelId, thinking: "off" } },
+		},
+		context,
+	);
+	const session = sessionOf(made.workspace);
+	assert.equal(await workspaceOf(host, session), workspace);
+	const control = await host.get(SessionControl, { session }, context);
+	const send = async (text: string) => {
+		await control.send(
+			{ requestId: uuidv7(), text, author: { kind: "person", person: by.person, name: by.name } },
+			context,
+		);
+		while ((await control.answer({}, context)).state === "working") await delay(20, undefined, { signal: t.signal });
+		return (await control.answer({ entries: 100 }, context)).answers.toSorted((a, b) => b.at - a.at)[0]?.text;
+	};
+	assert.equal(await send("Start"), "initial");
+	assert.equal(await send("data".repeat(27000)), "scheduled");
+	await delay(900);
+	assert.equal(await send("One more thing"), "reset");
+	await delay(3400);
+	// Faux indexes its script by assistant messages in context. The first is now summarized.
+	assert.equal(await send("Follow up"), "reset");
+});

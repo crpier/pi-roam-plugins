@@ -1,3 +1,5 @@
+import { LiveDoc } from "@earendil-works/pi-roam/v1/worker";
+import { large } from "./idle.ts";
 import { allow, constant, deny, type FacetHost, type PiRoamPrincipal, until } from "@earendil-works/pi-roam/v1";
 import { conversationId } from "@earendil-works/pi-roam/v1/harness";
 import { SessionHarness, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
@@ -11,6 +13,23 @@ export function serveActivity(host: FacetHost<PiRoamPrincipal>) {
 			const harness = self.registry(SessionHarness);
 			const settings = self.registry(SessionSettings);
 			return {
+				compact: async ({ answer }, ctx) => {
+					const known = await until(settings, (value) => value !== undefined, ctx);
+					if (!known?.known || known.ended) return false;
+					const open = await until(harness, (value) => value !== undefined, ctx);
+					if (!open || open.closing) return false;
+					await open.ready(ctx);
+					const id = conversationId(known.main);
+					const conversation = await open.durable.conversation(id, ctx);
+					if (!conversation) return false;
+					const latest = (await conversation.entries({}, 1, undefined, ctx)).items[0];
+					const message = latest?.model?.[0];
+					if (latest?.id !== answer || message?.role !== "assistant" || !large(message.usage)) return false;
+					const live = await open.durable.snapshot(LiveDoc, id, ctx);
+					if (!live || live.run || live.compactions?.length || open.closing) return false;
+					await conversation.compact(undefined, ctx);
+					return true;
+				},
 				status: async ({ requestId }, ctx) => {
 					const known = await until(settings, (value) => value !== undefined, ctx);
 					if (!known?.known || known.ended) return "done" as const;

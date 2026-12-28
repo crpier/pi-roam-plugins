@@ -54,6 +54,14 @@ async function liveSession(ctx: Scope, session: SessionId): Promise<boolean> {
 	return (await ctx.get(WorkspaceKindOf, { workspace: session })).kind.value === SessionWorkspace.name;
 }
 
+export function compactIdle(host: ServerHost, session: SessionId, answer: number) {
+	return host.root(async (ctx) => {
+		if (!(await liveSession(ctx, session))) return false;
+		const activity = await ctx.get(Activity, { session });
+		return activity.compact({ answer }, ctx);
+	}, deadline());
+}
+
 export function busy(host: ServerHost, id: string, requestId: string): Promise<"queued" | "running" | "done"> {
 	return host.root(async (ctx) => {
 		const session = id as SessionId;

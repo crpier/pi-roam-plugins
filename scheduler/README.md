@@ -11,7 +11,7 @@ Ask Pi to schedule a prompt: “In three days remind me here to check adoption�
 
 ## Background compaction
 
-After a successful main-agent answer above 80,000 context tokens (including cached tokens), Scheduler checks for an active future prompt targeting that session. If the answer is still current and the conversation is idle and not already compacting, it starts Pi’s normal `/compact` in the background. This can incur model usage. It does not change delivery times or guarantee cache savings. Paused and fresh-session schedules do not trigger it. The check runs on answers, not retroactively when another session creates a schedule.
+After a successful main-agent answer above 80,000 context tokens (including cached tokens), Scheduler checks for an active future prompt targeting that session. It stores one deadline per session, reset by each qualifying answer. After 30 minutes it skips archived sessions and checks that the next active delivery is more than five minutes away. If the answer is still current and the conversation is idle and not already compacting, it starts Pi’s normal `/compact` in the background. This can incur model usage. It does not change delivery times or guarantee cache savings. Paused and fresh-session schedules do not trigger it. The check runs on answers, not retroactively when another session creates a schedule.
 
 ## Development
 

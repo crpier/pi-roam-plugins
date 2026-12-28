@@ -1,8 +1,9 @@
+import { large } from "./idle.ts";
 import { serveActivity } from "./activity-worker.ts";
 import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
 import { conversationId } from "@earendil-works/pi-roam/v1/harness";
-import { chord, defineExtension, GenerationTask, hook, LiveDoc } from "@earendil-works/pi-roam/v1/worker";
-import { defineTool, HarnessPlugins, SessionHarness, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
+import { chord, defineExtension, GenerationTask, hook } from "@earendil-works/pi-roam/v1/worker";
+import { defineTool, HarnessPlugins, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { Scheduler } from "./contract.ts";
 import { initiatingPerson } from "./owner.ts";
 import { schedulerPlugin } from "./plugin.ts";
@@ -59,7 +60,6 @@ const tools = [
 export default defineFacet((host) => {
 	serveActivity(host);
 	contribute(host, schedulerPlugin.id("automation"), (self) => {
-		const harness = self.registry(SessionHarness);
 		const settings = self.registry(SessionSettings);
 		self.contribute(HarnessPlugins, [
 			defineExtension({
@@ -74,23 +74,11 @@ export default defineFacet((host) => {
 							if (!known?.known || known.ended || conversationId(known.main) !== id) return;
 							const message = (await api.entry(run.answer, ctx))?.model?.[0];
 							if (message?.role !== "assistant") return;
-							const u = message.usage;
-							const tokens = u.totalTokens || u.input + u.output + u.cacheRead + u.cacheWrite;
-							if (tokens <= 80_000) return;
-							const scheduled = await chord(async (root) => {
+							if (!large(message.usage)) return;
+							await chord(async (root) => {
 								const service = await root.get(Scheduler, {});
-								return service.hasFuture({}, root);
+								await service.arm({ answer: run.answer }, root);
 							}, ctx);
-							const open = harness.value;
-							if (!scheduled || !open || open.closing) return;
-							const conversation = await open.durable.conversation(id, ctx);
-							if (!conversation) return;
-							// A follow-up or a summary may already have landed since the answer.
-							const latest = await api.entries({}, 1, undefined, ctx);
-							if (latest.items[0]?.id !== run.answer) return;
-							const live = await open.durable.snapshot(LiveDoc, id, ctx);
-							if (!live || live.run || live.compactions?.length) return;
-							await conversation.compact(undefined, ctx);
 						},
 					}),
 				],
