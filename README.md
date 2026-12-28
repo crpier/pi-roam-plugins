@@ -50,6 +50,10 @@ Run as the Pi owner, with the appropriate Pi selector if needed. Keep that folde
 
 The standalone Scheduler is distinct from Raccoon's conversation-bound Automations. Avoid scheduling the same work in both. Goals, schedules, voice and transcription can incur extra usage. Check each plugin's README for behavior and limits.
 
+## Shared provider SDK
+
+Gmail, Calendar and Transcripts ship standalone copies of the [provider SDK](provider-sdk/). Edit the shared source and run `node scripts/provider-sdk.mjs --write` to update those copies. No extra install step is needed.
+
 ## Plugin quality check
 
 Run **`node scripts/quality.mjs`** from the repository root. It discovers every `plugin.json` (including nested plugins), runs `pi-roam plugin check`, TypeScript `--noEmit` and each plugin’s `test` and `test:*` scripts, and checks for duplicate IDs, unknown or missing dependencies, competing component replacements, shortcut collisions and broken local README links. It reports all failures and exits nonzero; CLI warnings are advisory. It never installs or applies plugins. Only run tests from a trusted checkout.

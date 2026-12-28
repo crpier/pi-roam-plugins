@@ -1,0 +1,172 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { googleProvider } from "./google.ts";
+import { configure as key } from "../transcripts/provider.ts";
+import { execute as calendar } from "../calendar/provider.ts";
+
+const signal = new AbortController().signal;
+const config = {
+  service: "gmail",
+  version: "0.0.0",
+  port: 0,
+  slots: [{ id: "sample", scopes: ["gmail.readonly"] }],
+  tools: { sample: { read: ["get_message"], write: [] } },
+};
+const scope = "https://www.googleapis.com/auth/gmail.readonly";
+const installed = {
+  client_id: "fixture.apps.googleusercontent.com",
+  client_secret: "fixture",
+};
+const secret = JSON.stringify({
+  ...installed,
+  refresh_token: "fixture-refresh",
+});
+
+test("Supadata setup accepts one key, rejects bad inputs and supports removal", async () => {
+  const setup = (value, action = "begin", slot = "key") =>
+    key("owner", slot, action, value, signal);
+  assert.deepEqual(await setup("fixture-key"), { secret: "fixture-key" });
+  assert.deepEqual(await setup("", "remove"), { secret: null });
+  for (const v of ["", "bad key", "x".repeat(513)])
+    assert.ok("message" in (await setup(v)));
+  assert.ok("message" in (await setup("fixture", "begin", "other")));
+});
+test("missing or ambiguous slot definitions are refused before service use", () => {
+  assert.throws(
+    () => googleProvider({ ...config, tools: {} }),
+    /Missing tool policy/,
+  );
+  assert.throws(
+    () =>
+      googleProvider({ ...config, slots: [...config.slots, ...config.slots] }),
+    /Invalid Google grant/,
+  );
+  assert.throws(
+    () =>
+      googleProvider({
+        ...config,
+        tools: { sample: { read: ["x"], write: ["x"] } },
+      }),
+    /Ambiguous/,
+  );
+});
+
+test("isolated OAuth loopback with synthetic consent exchanges the same redirect once", async (t) => {
+  const a = googleProvider(config),
+    b = googleProvider(config);
+  const start = (p) =>
+    p.configure(
+      "owner",
+      "sample",
+      "begin",
+      JSON.stringify({ installed }),
+      signal,
+    );
+  const finish = (p, person = "owner") =>
+    p.configure(person, "sample", "finish", "", signal);
+  t.after(async () => {
+    for (const p of [a, b])
+      await p.configure("owner", "sample", "cancel", "", signal);
+  });
+  const link = new URL((await start(a)).message);
+  const other = new URL((await start(b)).message);
+  const redirect = link.searchParams.get("redirect_uri");
+  assert.equal(new URL(redirect).hostname, "127.0.0.1");
+  assert.notEqual(redirect, other.searchParams.get("redirect_uri"));
+  assert.equal(link.searchParams.get("scope"), scope);
+  assert.equal(link.searchParams.get("code_challenge_method"), "S256");
+  const callback = new URL(redirect);
+  callback.searchParams.set("state", link.searchParams.get("state"));
+  callback.searchParams.set("code", "synthetic");
+  const res = await fetch(callback, { redirect: "error" });
+  assert.equal(res.status, 200);
+  await res.text();
+  assert.match((await finish(b)).message, /Waiting/);
+  assert.match((await finish(a, "different")).message, /expired/);
+  const exchanges = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    exchanges.push([
+      url,
+      init.body.get("redirect_uri"),
+      init.body.get("grant_type"),
+    ]);
+    return Response.json({
+      scope,
+      access_token: "fixture",
+      refresh_token: "fixture-refresh",
+    });
+  });
+  assert.deepEqual(await finish(a), { secret });
+  assert.match((await finish(a)).message, /expired/);
+  assert.deepEqual(exchanges, [
+    ["https://oauth2.googleapis.com/token", redirect, "authorization_code"],
+  ]);
+});
+
+function fakeGoogle(t, granted) {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "https://oauth2.googleapis.com/token")
+      return Response.json({ scope: granted, access_token: "fixture" });
+    const { id, method, params } = JSON.parse(init.body);
+    calls.push([url, method, params?.name]);
+    if (method === "tools/call") throw Error("synthetic dropped response");
+    return Response.json({ id, result: { protocolVersion: "2025-11-25" } });
+  });
+  return calls;
+}
+test("mismatched scopes stop before MCP; undeclared tools never dispatch", async (t) => {
+  const p = googleProvider(config);
+  const run = () =>
+    p.run(
+      "sample",
+      secret,
+      signal,
+      async () => true,
+      (call) => call("unlisted", {}),
+    );
+  const urls = fakeGoogle(t, scope + " extra");
+  assert.equal(JSON.parse(await run()).status, "needs_consent");
+  assert.deepEqual(urls, []);
+  t.mock.restoreAll();
+  const calls = fakeGoogle(t, scope);
+  assert.equal(JSON.parse(await run()).status, "unsupported");
+  assert.deepEqual(
+    calls.map((x) => x[1]),
+    ["initialize", "notifications/initialized"],
+  );
+});
+for (const permit of [false, true])
+  test(`Calendar ${permit ? "does not replay a lost write" : "rechecks before writing"}`, async (t) => {
+    const calls = fakeGoogle(
+      t,
+      "https://www.googleapis.com/auth/calendar.events",
+    );
+    const out = await calendar(
+      {
+        op: "create",
+        summary: "Fixture",
+        start: "2030-01-01T10:00:00",
+        end: "2030-01-01T11:00:00",
+      },
+      secret,
+      signal,
+      async () => permit,
+    );
+    assert.equal(
+      JSON.parse(out).status,
+      permit ? "uncertain" : "permission_denied",
+    );
+    assert.deepEqual(
+      calls.filter((x) => x[1] === "tools/call"),
+      permit
+        ? [
+            [
+              "https://calendarmcp.googleapis.com/mcp/v1self",
+              "tools/call",
+              "create_event",
+            ],
+          ]
+        : [],
+    );
+  });

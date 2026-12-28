@@ -201,6 +201,11 @@ export default defineFacet((host) => {
                       AbortSignal.timeout(60000),
                     ])
                   : AbortSignal.timeout(60000),
+                async () => {
+                  if (!ref || (await check()) !== person) return false;
+                  const live = await index.read({ person, slot }, ctx);
+                  return live?.thing === ref.thing && live.token === ref.token;
+                },
               );
             result =
               ref &&

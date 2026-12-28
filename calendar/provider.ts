@@ -1,6 +1,7 @@
-import { google, type Row, type Call } from "./google.ts";
+import { port, slots } from "./options.ts";
+import { googleProvider, type Row, type Call } from "./google.ts";
 import { requireThat as check } from "./http.ts";
-export { configure } from "./google.ts";
+
 const reads = [
     "list_calendars",
     "list_events",
@@ -9,6 +10,17 @@ const reads = [
     "suggest_time",
   ],
   writes = ["create_event", "update_event"];
+const { configure, run } = googleProvider({
+  service: "calendar",
+  version: "0.3.1",
+  port,
+  slots,
+  tools: {
+    read: { read: reads, write: [] },
+    edit: { read: ["get_event"], write: writes },
+  },
+});
+export { configure };
 export const slotFor = (r: Row) =>
   ["create", "edit", "editStatus"].includes(r.op) ? "edit" : "read";
 // Node 26 built-in Temporal. Reject both skipped and repeated wall times on writes.
@@ -302,7 +314,12 @@ async function handle(call: Call, r: Row, name: string, args: Row) {
         timeZone: d.timeZone,
       };
 }
-export async function execute(r: Row, secret: string, signal: AbortSignal) {
+export async function execute(
+  r: Row,
+  secret: string,
+  signal: AbortSignal,
+  permitted: () => Promise<boolean>,
+) {
   const slot = slotFor(r);
   let choice: [string, Row];
   try {
@@ -310,13 +327,7 @@ export async function execute(r: Row, secret: string, signal: AbortSignal) {
   } catch {
     return JSON.stringify({ status: "invalid_request" });
   }
-  return google(
-    "calendar",
-    slot,
-    secret,
-    signal,
-    slot === "edit" ? [...writes, "get_event"] : reads,
-    writes,
-    (call) => handle(call, r, ...choice),
+  return run(slot, secret, signal, permitted, (call) =>
+    handle(call, r, ...choice),
   );
 }

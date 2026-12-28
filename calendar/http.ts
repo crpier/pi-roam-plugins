@@ -1,3 +1,4 @@
+// Generated from provider-sdk/http.ts by scripts/provider-sdk.mjs. Edit the source.
 export class Failure extends Error {}
 export function requireThat(
   ok: unknown,

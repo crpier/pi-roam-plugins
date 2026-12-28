@@ -1,18 +1,8 @@
+import { apiKey } from "./auth.ts";
 import { randomUUID } from "node:crypto";
 import { bounded, Failure, requireThat as check } from "./http.ts";
 export const slotFor = (_r: unknown) => "key";
-export async function configure(
-  _person: string,
-  _slot: string,
-  action: string,
-  value: string,
-  _signal: AbortSignal,
-): Promise<{ message: string } | { secret: string | null }> {
-  if (action === "remove") return { secret: null };
-  if (action !== "begin" || !/^\S{1,512}$/.test(value))
-    return { message: "Invalid API key" };
-  return { secret: value };
-}
+export const configure = apiKey("key");
 const video = /^[\w-]{11}$/;
 const paths = new Map([
   ["x.com", /^\/\w+\/status\/\d+$/],
