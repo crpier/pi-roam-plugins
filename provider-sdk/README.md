@@ -25,3 +25,7 @@ Gmail is the reference integration. Only plugins that include the `reviewed` gro
 4. **Worker and web.** Pass one proposed change per tool invocation through `requestChange`. It raises the native card for Ask and resumes with just the ticket and request ID. `reviewViews(accountSetup, { titles, fields })` supplies the approval form for `requestForm` and the settings activity list. Map each write operation to an explicit title. The plugin owns its labels, policy, account selection and grant revisions.
 
 `review.test.mjs` exercises the adapter with a synthetic inventory provider. Gmail's native harness test separately covers Pi's request and Inbox APIs with a fake mail provider.
+
+## Google connection diagnostics
+
+`testConnection` refreshes the selected grant and lists tools only, via the owner settings RPC. It never requests mail, events or changes. A successful discovery does not guarantee every operation is permitted. `google-errors.ts` maps bounded HTTP failures (16 KiB maximum) and structured MCP errors to fixed stages and allowlisted reasons, service names and hints. Do not copy upstream messages, identifiers or raw error data. Missing reasons are inconclusive. Keep `uncertain` after write dispatch, even with a diagnostic.

@@ -90,6 +90,7 @@ test("native Gmail request: owner preview, allow once, decline and content-free 
       join(dir, "provider.ts"),
       `
  export const slotFor=()=> 'mail';
+ export async function testConnection(slot,secret){return slot==='mail'&&secret==='fixture'?'checked':'wrong binding'}
  export async function configure(){return {secret:'fixture'}}
  export async function execute(input,secret,signal,permitted){
    if(!await permitted())return JSON.stringify({status:'permission_denied'});
@@ -104,7 +105,9 @@ test("native Gmail request: owner preview, allow once, decline and content-free 
       const setup = await c.get(accountSetup, {});
       const config = (action, value = "") =>
         setup.configure({ action, value, slot: "mail" }, c);
+      assert.equal(await config("test"), "empty");
       assert.equal(await config("begin", "synthetic"), "configured");
+      assert.equal(await config("test", "ignored"), "checked");
       const update = async (rules) => {
         const { revision } = JSON.parse(await config("permissions"));
         return JSON.parse(

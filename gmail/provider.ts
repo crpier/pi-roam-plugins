@@ -4,9 +4,9 @@ import { requireThat as check } from "./http.ts";
 
 export const slotFor = (r: Row) =>
   ["create", "rename", "labelStatus"].includes(r.op) ? "labels" : "mail";
-const { configure, run } = googleProvider({
+const { configure, run, testConnection } = googleProvider({
   service: "gmail",
-  version: "0.6.0",
+  version: "0.6.1",
   port,
   slots,
   tools: {
@@ -17,7 +17,7 @@ const { configure, run } = googleProvider({
     labels: { read: ["list_labels"], write: ["create_label", "update_label"] },
   },
 });
-export { configure };
+export { configure, testConnection };
 function summary(m: Row) {
   const data: Row = {};
   for (const k of ["id", "threadId", "subject", "sender", "snippet", "date"])

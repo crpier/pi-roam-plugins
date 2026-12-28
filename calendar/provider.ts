@@ -10,9 +10,9 @@ const reads = [
     "suggest_time",
   ],
   writes = ["create_event", "update_event"];
-const { configure, run } = googleProvider({
+const { configure, run, testConnection } = googleProvider({
   service: "calendar",
-  version: "0.4.0",
+  version: "0.4.1",
   port,
   slots,
   tools: {
@@ -20,7 +20,7 @@ const { configure, run } = googleProvider({
     edit: { read: ["get_event"], write: writes },
   },
 });
-export { configure };
+export { configure, testConnection };
 export const slotFor = (r: Row) =>
   ["create", "edit", "editStatus"].includes(r.op) ? "edit" : "read";
 // Node 26 built-in Temporal. Reject both skipped and repeated wall times on writes.

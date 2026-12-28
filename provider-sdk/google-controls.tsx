@@ -29,6 +29,7 @@ export function GoogleControls({
   act,
   children,
 }: Props) {
+  const [testing, setTesting] = useState(false);
   const callback = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [filename, setName] = useState("");
@@ -64,15 +65,32 @@ export function GoogleControls({
         <>
           <div style={{ ...row, justifyContent: "space-between" }}>
             <span>Connected</span>
-            <Button
-              style={button}
-              hierarchy="secondary"
-              semantic="negative"
-              pending={pending}
-              onClick={() => void act("remove")}
-            >
-              Disconnect
-            </Button>
+            <div style={row}>
+              <Button
+                style={button}
+                hierarchy="secondary"
+                pending={testing}
+                onClick={async () => {
+                  setTesting(true);
+                  try {
+                    await act("test");
+                  } finally {
+                    setTesting(false);
+                  }
+                }}
+              >
+                Test connection
+              </Button>
+              <Button
+                style={button}
+                hierarchy="secondary"
+                semantic="negative"
+                pending={pending && !testing}
+                onClick={() => void act("remove")}
+              >
+                Disconnect
+              </Button>
+            </div>
           </div>
           {children}
         </>

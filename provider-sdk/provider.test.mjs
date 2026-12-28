@@ -214,3 +214,114 @@ test("private remote return validates the exact grant and exchanges a synthetic 
     ["https://oauth2.googleapis.com/token", "synthetic/test", redirect],
   ]);
 });
+
+test("safe Google diagnostics distinguish refresh, discovery, and call failures without replay", async (t) => {
+  const p = googleProvider({
+    ...config,
+    tools: { sample: { read: ["get_message"], write: ["create_draft"] } },
+  });
+  const calls = [];
+  const error = {
+    status: "PERMISSION_DENIED",
+    message: "sensitive mail",
+    details: [
+      {
+        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+        reason: "SERVICE_DISABLED",
+        metadata: {
+          service: "gmailmcp.googleapis.com",
+          consumer: "private-project",
+          url: "https://private.example",
+        },
+      },
+    ],
+  };
+  let failAt = "oauth",
+    body = JSON.stringify({
+      error: "invalid_grant",
+      error_description: "private token",
+    });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const { method, id } = url.includes("oauth2.")
+      ? { method: "oauth" }
+      : JSON.parse(init.body);
+    calls.push(method);
+    if (method === failAt) return new Response(body, { status: 403 });
+    if (method === "oauth")
+      return Response.json({ scope, access_token: "private-token" });
+    if (failAt === "rpc" && method === "tools/list")
+      return Response.json({ id, error: { message: "private", data: error } });
+    return Response.json({
+      id,
+      result: {
+        protocolVersion: "2025-11-25",
+        tools: [
+          { name: "get_message" },
+          { name: "create_draft" },
+          { name: "private-tool" },
+        ],
+      },
+    });
+  });
+  const check = () => p.testConnection("sample", secret, signal);
+  const run = async (name) =>
+    JSON.parse(
+      await p.run(
+        "sample",
+        secret,
+        signal,
+        async () => true,
+        (call) => call(name, {}),
+      ),
+    );
+  assert.equal(
+    await check(),
+    "oauth.refresh · http_403 · invalid_grant · The grant is invalid or expired. Start a new connection.",
+  );
+  assert.deepEqual(calls, ["oauth"]);
+  failAt = "initialize";
+  body = JSON.stringify({ error });
+  const out = await run("get_message");
+  assert.deepEqual(out, {
+    status: "http_403",
+    diagnostic: {
+      stage: "mcp.initialize",
+      reason: "SERVICE_DISABLED",
+      service: "gmailmcp.googleapis.com",
+      hint: "Check API enablement in the OAuth client’s Google Cloud project.",
+    },
+  });
+  failAt = "tools/list";
+  for (const malformed of [
+    "private",
+    JSON.stringify({
+      error: {
+        message: "private",
+        status: "private",
+        details: [{ reason: "private" }],
+      },
+    }),
+    JSON.stringify({ error, pad: "x".repeat(17000) }),
+  ]) {
+    body = malformed;
+    assert.equal(await check(), "mcp.tools/list · http_403");
+  }
+  failAt = "rpc";
+  assert.match(
+    await check(),
+    /^mcp.tools\/list · mcp_error · SERVICE_DISABLED/,
+  );
+  failAt = "none";
+  assert.match(await check(), /^Google sign-in and tool discovery succeeded/);
+  assert.ok(!calls.includes("tools/call"));
+  failAt = "tools/call";
+  body = JSON.stringify({
+    error: { status: "PERMISSION_DENIED", message: "private" },
+  });
+  const write = await run("create_draft");
+  assert.equal(write.status, "uncertain");
+  assert.equal(write.diagnostic.reason, "PERMISSION_DENIED");
+  assert.equal(write.diagnostic.stage, "mcp.tools/call");
+  assert.ok(!JSON.stringify(write).includes("private"));
+  assert.equal(calls.filter((x) => x === "tools/call").length, 1);
+});

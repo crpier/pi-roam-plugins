@@ -1,6 +1,7 @@
 // Generated from provider-sdk/google.ts by scripts/provider-sdk.mjs. Edit the source.
 import { googleAuth, type GoogleSlot } from "./google-auth.ts";
-import { bounded, Failure, requireThat as check } from "./http.ts";
+import { googleRequest, GoogleFailure, describe } from "./google-errors.ts";
+import { Failure, requireThat as check } from "./http.ts";
 export type Row = Record<string, any>;
 export type Call = (name: string, args: Row) => Promise<Row>;
 type ToolSet = { read: readonly string[]; write: readonly string[] };
@@ -45,7 +46,8 @@ export function googleProvider(config: {
       let seq = 0;
       async function rpc(method: string, params: Row): Promise<Row> {
         const id = method === "notifications/initialized" ? undefined : ++seq;
-        const r = await bounded(
+        const r = await googleRequest(
+          "mcp." + method,
           `https://${service}mcp.googleapis.com/mcp/v1self`,
           {
             headers,
@@ -69,7 +71,13 @@ export function googleProvider(config: {
           if ("method" in event && "id" in event)
             throw new Failure("interaction_required");
           if (event.id !== id) continue;
-          check(!event.error && event.result, "mcp_error");
+          if (event.error)
+            throw new GoogleFailure(
+              "mcp_error",
+              "mcp." + method,
+              event.error.data?.error ?? event.error.data ?? event.error,
+            );
+          check(event.result, "mcp_error");
           return event.result;
         }
         throw new Failure("invalid_response");
@@ -102,7 +110,12 @@ export function googleProvider(config: {
           sent = true;
         }
         const r = await rpc("tools/call", { name, arguments: args });
-        check(!r.isError, "provider_refused");
+        if (r.isError)
+          throw new GoogleFailure(
+            "provider_refused",
+            "mcp.tools/call",
+            r.structuredContent?.error,
+          );
         const data =
           r.structuredContent ??
           JSON.parse(r.content.find((c: Row) => c.type === "text").text);
@@ -115,6 +128,14 @@ export function googleProvider(config: {
       return JSON.stringify(result);
     } catch (e) {
       return JSON.stringify({
+        ...(e instanceof GoogleFailure
+          ? {
+              diagnostic: {
+                ...e.diagnostic,
+                ...(sent ? { cause: e.message } : {}),
+              },
+            }
+          : {}),
         status: sent
           ? "uncertain"
           : e instanceof Failure
@@ -124,5 +145,26 @@ export function googleProvider(config: {
     }
   }
 
-  return { configure, run };
+  // This settings-only check has no arbitrary tool input and never calls tools/call.
+  async function testConnection(
+    slot: string,
+    secret: string,
+    signal: AbortSignal,
+  ) {
+    const result = JSON.parse(
+      await run(
+        slot,
+        secret,
+        signal,
+        async () => false,
+        (call) => call("status", {}),
+      ),
+    );
+    if (result.status !== "connected")
+      return describe(result.status, result.diagnostic);
+    return result.missing.length
+      ? `Google responded. Missing tools: ${result.missing.join(", ")}`
+      : "Google sign-in and tool discovery succeeded. No personal content requested.";
+  }
+  return { configure, run, testConnection };
 }

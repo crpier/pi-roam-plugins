@@ -22,7 +22,7 @@ import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import { integration, Tools, switches, accountSetup } from "./contract.ts";
 import { sessionOwner } from "./owner.ts";
-import { configure, execute, slotFor } from "./provider.ts";
+import { configure, execute, slotFor, testConnection } from "./provider.ts";
 import { slots } from "./options.ts";
 const flags = integration.thingValue(
   Tools,
@@ -117,6 +117,23 @@ export default defineFacet((host) => {
               const current = await index.read({ person, slot }, ctx);
               if (action === "status")
                 return current?.thing === thing ? "configured" : "empty";
+              if (action === "test") {
+                if (current?.thing !== thing) return "empty";
+                const timeout = AbortSignal.timeout(30000);
+                return await withSecret(
+                  vault,
+                  { thing, token: current.token },
+                  (bytes) =>
+                    testConnection(
+                      slot,
+                      new TextDecoder().decode(bytes),
+                      ctx.abortSignal
+                        ? AbortSignal.any([ctx.abortSignal, timeout])
+                        : timeout,
+                    ),
+                  ctx,
+                );
+              }
               if (current?.thing === thing && action !== "remove")
                 return "already configured";
               const result = await configure(

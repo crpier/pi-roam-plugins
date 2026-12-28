@@ -34,6 +34,20 @@ for (const [id, viewport] of [
           "port: number = 0;",
         ),
       );
+      // Preserve the real setup RPC, vault and cancellation flow. Stub only
+      // the final grant and probe in the disposable provider copy.
+      const provider = resolve(plugin, "provider.ts");
+      await writeFile(
+        provider,
+        (await readFile(provider, "utf8")).replace(
+          "export { configure, testConnection };",
+          `
+      export const fixtureSetup:typeof configure = async (...args) => args[2]==='begin' && args[3]==='fixture' ? {secret:'fixture'} : configure(...args);
+      export {fixtureSetup as configure};
+      export async function fixtureTest(){return 'mcp.initialize · http_403 · SERVICE_DISABLED · gmailmcp.googleapis.com'}
+      export {fixtureTest as testConnection};`,
+        ),
+      );
       const page = await openPage(
         {
           plugins: [plugin],
@@ -94,6 +108,23 @@ for (const [id, viewport] of [
         );
         await wait(
           `document.querySelectorAll('fieldset input[type=file]').length===2`,
+        );
+        await b.evaluate(
+          `(()=>{const input=document.querySelector('fieldset input'); const t=new DataTransfer();t.items.add(new File(['fixture'],'synthetic.json'));input.files=t.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true})()`,
+        );
+        await wait(`document.body.innerText.includes('Change file')`);
+        await b.evaluate(
+          `document.querySelector('fieldset button:last-child').click()`,
+        );
+        await wait(`document.body.innerText.includes('Test connection')`);
+        await b.evaluate(
+          `Array.from(document.querySelectorAll('fieldset button')).find(b=>b.textContent.includes('Test connection')).click()`,
+        );
+        await wait(`document.body.innerText.includes('SERVICE_DISABLED')`);
+        assert.ok(
+          await b.evaluate(
+            `document.body.innerText.includes('Disconnect') && document.querySelector('fieldset').scrollWidth<=document.querySelector('fieldset').clientWidth+1`,
+          ),
         );
       } catch (e) {
         console.error(

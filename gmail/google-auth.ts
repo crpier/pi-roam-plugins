@@ -2,7 +2,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { Configure } from "./auth.ts";
-import { bounded, requireThat as check } from "./http.ts";
+import { googleRequest, GoogleFailure, describe } from "./google-errors.ts";
+import { requireThat as check } from "./http.ts";
 export interface GoogleSlot {
   readonly id: string;
   readonly scopes: readonly string[];
@@ -30,7 +31,10 @@ export function googleAuth(port: number, slots: readonly GoogleSlot[]) {
     signal: AbortSignal,
   ) {
     const expected = scopes(slot);
-    const { text } = await bounded(
+    const { text } = await googleRequest(
+      fields.grant_type === "refresh_token"
+        ? "oauth.refresh"
+        : "oauth.exchange",
       "https://oauth2.googleapis.com/token",
       { method: "POST", body: new URLSearchParams(fields) },
       signal,
@@ -95,22 +99,28 @@ export function googleAuth(port: number, slots: readonly GoogleSlot[]) {
       if (!flow.code) return { message: "Waiting for Google consent." };
       const { client_id, client_secret, code_verifier, code } = flow;
       flow.close();
-      const { refresh_token } = await grant(
-        slot,
-        {
-          client_id,
-          client_secret,
-          code_verifier,
-          code,
-          redirect_uri: flow.redirect_uri,
-          grant_type: "authorization_code",
-        },
-        signal,
-      );
-      check(typeof refresh_token === "string" && refresh_token.length);
-      return {
-        secret: JSON.stringify({ client_id, client_secret, refresh_token }),
-      };
+      try {
+        const { refresh_token } = await grant(
+          slot,
+          {
+            client_id,
+            client_secret,
+            code_verifier,
+            code,
+            redirect_uri: flow.redirect_uri,
+            grant_type: "authorization_code",
+          },
+          signal,
+        );
+        check(typeof refresh_token === "string" && refresh_token.length);
+        return {
+          secret: JSON.stringify({ client_id, client_secret, refresh_token }),
+        };
+      } catch (e) {
+        if (e instanceof GoogleFailure)
+          return { message: describe(e.message, e.diagnostic) };
+        throw e;
+      }
     }
     check(action === "begin");
     if (pending && !flow)
