@@ -12,15 +12,17 @@ import {
 	RequestInbox,
 	type RequestInboxPage,
 	type SessionId,
+	sessionOf,
 	type Static,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { ids } from "@earendil-works/pi-roam/v1/testing";
+import { ids, ROOT_CONVERSATION } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns, type StandIn } from "@earendil-works/pi-roam/v1/testing/page";
 import { command, componentOf, useRegistry, type Target, ViewHostProvider } from "@earendil-works/pi-roam/v1/web";
 import { type RailModel, RailRowView } from "@earendil-works/pi-roam/v1/web/coding";
 import { waitFor } from "@testing-library/dom";
+import { agentRow, agentsStandIn, reportedRow } from "../../subagent-status/test/agent-stand-in.ts";
 import { askAfterMenu, useRowSnooze } from "../asking.ts";
 import { Filed, FiledAt, SettledSessions, SnoozedSessions, SnoozedUntil, WorkingSessions } from "../contract.ts";
 import { GroupReader, GroupReaders } from "../group-reader.ts";
@@ -75,7 +77,7 @@ const opened: Target[] = [];
 const HOST = { open: (target: Target) => void opened.push(target) };
 afterEach(() => page.close(context));
 
-async function threadsWith(serve: readonly StandIn[]): Promise<void> {
+async function threadsWith(serve: readonly StandIn[], withAgent = false): Promise<void> {
 	const session = { kind: SessionWorkspace.name };
 	page = await pageStandIns(
 		{
@@ -88,6 +90,7 @@ async function threadsWith(serve: readonly StandIn[]): Promise<void> {
 						...session,
 						workspace: busy,
 						name: "Busy",
+						things: withAgent ? [agentRow(sessionOf(busy))] : [],
 						facts: { attention: "working", touchedAt: 500 as EpochMs },
 					},
 					{
@@ -137,10 +140,11 @@ async function threadsWith(serve: readonly StandIn[]): Promise<void> {
 			],
 			components: [
 				componentOf(RailRowView, ({ row, model }) => {
-					const Line = model.look(row).line;
+					const { line: Line, mark: Mark } = model.look(row);
 					return (
 						<>
 							<span data-row="">{row.name}</span>
+							<span data-mark="">{Mark && <Mark row={row} />}</span>
 							<span data-detail="">{Line && <Line row={row} />}</span>
 						</>
 					);
@@ -154,7 +158,7 @@ async function threadsWith(serve: readonly StandIn[]): Promise<void> {
 	const source = {
 		useName: (place: WorkspaceId) => ({ kind: "ready", value: place === project ? "😡 Wrath" : "Root" }),
 	};
-	page.render(<Rail model={{ root: pi, source, look: () => ({}) } as unknown as RailModel} />);
+	page.render(<Rail model={{ root: pi, source, look: () => ({ mark: () => <span>spinner</span> }) } as unknown as RailModel} />);
 	await waitFor(() => assert.ok(document.querySelector("[data-row]") !== null));
 }
 
@@ -229,6 +233,19 @@ it("settles from the row's button, which a working session doesn't have", async 
 	assert.ok(button(busy, /^Snooze/) !== undefined);
 	button(asleep, /^Settle/)?.click();
 	await waitFor(() => assert.deepEqual([marksSet()[3]?.row, marksSet()[3]?.value], [asleep, "settled"]));
+});
+
+it("shows the run age next to the spinner, not the age of the last message", async () => {
+	const session = sessionOf(busy);
+	const agents = agentsStandIn([session]);
+	const main = reportedRow(ROOT_CONVERSATION, "Main", Date.now());
+	const work = { startedAt: ids.epochMs(Date.now() - 90 * 60_000), rounds: 2, step: { kind: "thinking" as const } };
+	agents.lists(session).report([{ ...main, run: { kind: "busy", work } }]);
+	await threadsWith(agents.standIns, true);
+	const mark = () => document.querySelector(`[data-threads-row="${busy}"] [data-mark]`)?.textContent;
+	await waitFor(() => assert.equal(mark(), "1hspinner"));
+	agents.lists(session).report([main]);
+	await waitFor(() => assert.equal(mark(), "spinner"));
 });
 
 it("keeps the working session location outside the status slot", async () => {

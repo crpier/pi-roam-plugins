@@ -1,8 +1,9 @@
 import { IconButton, SideNavigation } from "@earendil-works/elanor-react";
-import { type Context, type SelectionRow, sessionOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { type Context, type EpochMs, type SelectionRow, sessionOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { ConversationInfo } from "@earendil-works/pi-roam/v1/sessions";
 import { CheckIcon, ErrorLine, InboxIcon, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type RailModel, RailRowView } from "@earendil-works/pi-roam/v1/web/coding";
-import { TimeAgo, useConversationLocation } from "@earendil-works/pi-roam/v1/web/sessions";
+import { TimeAgo, useConversationLocation, useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import { createContext, memo, type ReactNode, useContext, useMemo, useRef } from "react";
 import { askAfterMenu } from "./asking.ts";
 import { giveBack, settle, snooze } from "./filing.ts";
@@ -18,6 +19,7 @@ import { SnoozeMenu } from "./snooze-menu.tsx";
 
 type Row = SelectionRow<WorkspaceId>;
 
+const NoLine = () => null;
 const Detail = createContext<ReactNode>(null);
 function RowDetail() {
 	return useContext(Detail);
@@ -37,22 +39,31 @@ export const SessionRow = memo(function SessionRow({
 }) {
 	const railRow = useMemo(() => railRowOf(row), [row]);
 	// Keep Pi Roam's own layout, selection, menu and live session marks.
+	const working = group === "working" && !asks;
+	const Mark = working ? model.look(railRow).mark : undefined;
 	const rowModel = useMemo<RailModel>(
 		() => ({
 			...model,
 			look(r) {
 				const look = model.look(r);
+				// A native mark hides the line. Put both the clock and spinner in the mark slot.
+				if (working) return { ...look, line: NoLine, mark: RowDetail };
 				return { ...look, line: RowDetail, mark: asks || group === "snoozed" ? undefined : look.mark };
 			},
 		}),
-		[model, asks, group],
+		[model, asks, group, working],
 	);
 	const action = useAction();
 	const run = (work: (ctx: Context) => Promise<void>) => void action.run(work);
 	return (
 		<SideNavigation.Item>
 			<div className={styles.row} data-threads-row={row.row}>
-				<Detail.Provider value={<Status asks={asks} group={group} row={row} />}>
+				<Detail.Provider value={working ? (
+					<span className={styles.working}>
+						<WorkingTime row={row} />
+						{Mark && <Mark row={railRow} />}
+					</span>
+				) : <Status asks={asks} group={group} row={row} />}>
 					<RailRowView model={rowModel} row={railRow} />
 				</Detail.Provider>
 				<Place row={row} model={model} />
@@ -64,6 +75,22 @@ export const SessionRow = memo(function SessionRow({
 		</SideNavigation.Item>
 	);
 });
+
+// A session can stay busy on a subagent alone. Tool calls move touchedAt, not the run start.
+function workingSince(rows: readonly ConversationInfo[]) {
+	let first: EpochMs | undefined;
+	for (const { run } of rows) {
+		if (run.kind !== "busy" || !run.work?.startedAt) continue;
+		if (first === undefined || run.work.startedAt < first) first = run.work.startedAt;
+	}
+	return first;
+}
+
+function WorkingTime({ row }: { readonly row: Row }) {
+	const agent = useSessionAgent(sessionOf(row.row), ["conversations"]);
+	const start = agent.kind === "ready" ? workingSince(agent.held.data.conversations.rows) : undefined;
+	return start === undefined ? null : <TimeAgo at={start} />;
+}
 
 /** What the session is at, or how long ago it last was at something. */
 function Status({ row, group, asks }: { readonly row: Row; readonly group: Group; readonly asks: boolean }) {
@@ -140,7 +167,7 @@ function Quick({ row, group, busy, run }: QuickProps) {
 	);
 }
 
-/** The directory is independent of the status slot, which disappears while working. */
+/** The directory is independent of the status slot. */
 function Place({ row, model }: { row: Row; model: RailModel }) {
 	const parent = model.source.useName(row.parent);
 	const where = useConversationLocation(sessionOf(row.row), undefined);

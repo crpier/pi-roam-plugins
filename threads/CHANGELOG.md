@@ -1,5 +1,9 @@
 # Local releases
 
+## [0.7.0]
+
+- Show elapsed time beside the spinner in Working.
+
 ## [0.6.0]
 
 - Add `spawn_thread` for creating a session and optionally starting a task from a person’s request.
