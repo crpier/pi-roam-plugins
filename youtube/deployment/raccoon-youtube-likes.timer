@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh YouTube Liked videos daily
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=1d
+AccuracySec=15s
+[Install]
+WantedBy=timers.target

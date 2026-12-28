@@ -18,13 +18,13 @@ pi-roam plugin install "$PWD/threads"
 
 Run as the Pi owner, with the appropriate Pi selector if needed. Keep that folder in place. For another plugin, repeat with its directory. Don't install the repository root. You can also use a local folder source in Pi's plugin settings. Review changes before applying updates. Don't install another copy of a plugin ID that's already in use.
 
-**Web Tools needs one extra step.** From the repository root, run `npm ci --prefix web-tools --ignore-scripts --no-audit --no-fund` before installing `web-tools`. The browser and Health Connect plugins require separate services; follow their setup guides first.
+**Web Tools needs one extra step.** From the repository root, run `npm ci --prefix web-tools --ignore-scripts --no-audit --no-fund` before installing `web-tools`. The browser, Health Connect, Jellyfin and YouTube plugins require separate services; follow their setup guides first.
 
 ## Tools and integrations
 
 | Install folder | What it adds | Before use |
 | --- | --- | --- |
-| [accounts](accounts/) | Owner settings hub for installed Gmail, Transcripts and Calendar plugins | Enable providers separately; no new grants |
+| [accounts](accounts/) | Owner settings hub for installed Gmail, YouTube, Transcripts and Calendar plugins | Enable providers separately; no new grants |
 | [gmail](gmail/) | Search, read, file and draft. No sending or deleting. | Google Desktop OAuth and hosted Gmail MCP |
 | [calendar](calendar/) | Agenda, availability and optional personal event changes | Google Desktop OAuth and hosted Calendar MCP |
 | [transcripts](transcripts/) | Public video transcripts, timestamps and per-video search | Supadata API key; AI fallback can cost credits |
@@ -32,6 +32,8 @@ Run as the Pi owner, with the appropriate Pi selector if needed. Keep that folde
 | [voice](voice/) | Current-session voice calls with recent chat context and optional caption history | OpenAI API key, microphone and HTTPS or localhost |
 | [web-tools](web-tools/) | Public search and page extraction through hosted providers | URLs and queries leave your Pi; never use private links |
 | [browser/plugin](browser/) | Scoped signed-in browsing and selected cart actions | [Isolated Linux browser worker](browser/README.md), human sign-in |
+| [jellyfin/plugin](jellyfin/) | Local library search and estimated viewing time | [Read-only Jellyfin observer](jellyfin/README.md) |
+| [youtube/plugin](youtube/) | Search YouTube activity, private playlists, subscriptions and liked video metadata | [Private Google collectors and reader](youtube/README.md) |
 | [health-connect/plugin](health-connect/) | On-demand Health Connect analytics | [Android source, receiver and private analytics worker](health-connect/README.md) |
 | [health-connect/alerts/plugin](health-connect/alerts/) | Contact silence inbox for Capture | Optional timer and incident worker; independent of analytics |
 
@@ -52,17 +54,19 @@ The standalone Scheduler is distinct from Raccoon's conversation-bound Automatio
 
 ## Shared provider SDK
 
-Gmail, Calendar and Transcripts ship standalone copies of the [provider SDK](provider-sdk/). Edit the shared source and run `node scripts/provider-sdk.mjs --write` to update those copies. No extra install step is needed.
+Gmail, Calendar, YouTube and Transcripts ship standalone copies of the [provider SDK](provider-sdk/). Edit the shared source and run `node scripts/provider-sdk.mjs --write` to update those copies. No extra install step is needed.
 
 ## Plugin quality check
 
 Run **`node scripts/quality.mjs`** from the repository root. It discovers every `plugin.json` (including nested plugins), runs `pi-roam plugin check`, TypeScript `--noEmit` and each plugin’s `test` and `test:*` scripts, and checks for duplicate IDs, unknown or missing dependencies, competing component replacements, shortcut collisions and broken local README links. It reports all failures and exits nonzero; CLI warnings are advisory. It never installs or applies plugins. Only run tests from a trusted checkout.
 
-Use Node 26.15.1+, npm, `pi-roam` on PATH, TypeScript 6 and the matching Pi Roam 1.10.0 SDK at the repository root. Install Web Tools dependencies as above. Run `npm install --prefix scripts --ignore-scripts --no-audit --no-fund` once for isolated browser-test dependencies. The check loads them only for page tests, even when the SDK is symlinked to a packaged release. Never install into a running Pi’s `node_modules`. Keep plugin IDs stable and use matching `major.minor.patch` versions in `plugin.json` and `package.json`; bump the minor for new features, patch for fixes, and major for breaking changes.
+Use Python 3.12+, Node 26.15.1+, npm, `pi-roam` on PATH, TypeScript 6 and the matching Pi Roam 1.10.0 SDK at the repository root. Install Web Tools dependencies as above. Run `npm install --prefix scripts --ignore-scripts --no-audit --no-fund` once for isolated browser-test dependencies. The check loads them only for page tests, even when the SDK is symlinked to a packaged release. Never install into a running Pi’s `node_modules`. Keep plugin IDs stable and use matching `major.minor.patch` versions in `plugin.json` and `package.json`; bump the minor for new features, patch for fixes, and major for breaking changes.
 
 Static checks cover ordinary TS/TSX imports, known live SDK services (`services` in the script), literal `componentOf` replacements and command `keys` arrays including Threads’ numbered shortcuts. They do not prove dynamic bindings, user keymaps or runtime compatibility. Add new service consumers to the map; type-only imports and passive registry contributions do not by themselves require another plugin. README checks cover local inline Markdown links, not remote URLs or anchors. Non-plugin companion services and Android have their own test procedures.
 
 ## Trust and data
+
+**Upgrading Voice?** Calls now stay in the current conversation. With transcript saving enabled (the default), new captions are also written into that conversation. Deleting a call does not erase its chat entries. Check [Voice settings and retention](voice/README.md) before your first call.
 
 Install only on trusted systems. Plugins run code on your Pi. Use private connections, a dedicated account for Pi and separate service accounts for sensitive data. Agent tools can return personal results to the selected model and chat history. Review each plugin's audience rules; a tool switch is not an OS sandbox. Disabling a plugin does not erase its state, revoke accounts or cancel previously submitted work.
 
