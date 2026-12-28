@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { allowed, validRules } from "./policy.ts";
+import { Consent, lifetime } from "./approval.ts";
+import { reviews, operations, outcomeOf } from "./review.ts";
+import { decision, validRules } from "./policy.ts";
 import {
   defineFacet,
+  withAbortSignal,
+  int,
+  type RequestId,
   PersonId,
   ThingId,
   str,
@@ -18,6 +23,8 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import {
   admitOwner,
+  RequestOutcomeOf,
+  serveRequestTypes,
   OneThing,
   thingServer,
 } from "@earendil-works/pi-roam/v1/server";
@@ -39,7 +46,12 @@ const Account = integration.thing("account", {
   ticks: {},
 });
 const binding = obj({ person: PersonId, slot: str() });
-const ref = obj({ thing: ThingId, token: str(), rules: arr(str()) });
+const ref = obj({
+  thing: ThingId,
+  token: str(),
+  revision: str(),
+  rules: arr(str()),
+});
 const Keys = integration.table("keys", {
   version: 1,
   columns: { person: PersonId, slot: str(), thing: ThingId, token: str() },
@@ -55,10 +67,26 @@ const Rules = integration.table("permissions", {
   },
   key: ["person", "slot"],
 });
+const entry = obj({
+  id: str(),
+  at: int(),
+  operation: str(),
+  rule: str(),
+  outcome: str(),
+});
+const Activity = integration.table("activity", {
+  version: 1,
+  columns: { person: PersonId, entries: json(arr(entry), { version: 1 }) },
+  key: ["person"],
+});
 const Index = integration.local("index", {
-  version: 2,
+  version: 3,
   params: {},
   members: {
+    activity: method(
+      obj({ person: PersonId, line: union([entry, nul()]) }),
+      arr(entry),
+    ),
     policy: method(
       obj({
         person: PersonId,
@@ -83,14 +111,27 @@ const Index = integration.local("index", {
 function ordered(off: string[]) {
   return (["read", "manage"] as const).filter((k) => off.includes(k));
 }
-export default defineFacet((host) => {
+export default defineFacet((host, facet) => {
+  serveRequestTypes(facet, [Consent]);
+  const review = reviews(lifetime);
   thingServer(host, Account, { implement: () => ({}) });
   host.serve(
     Index,
     (_, self) => {
-      const keys = self.table(Keys),
+      const history = self.table(Activity),
+        keys = self.table(Keys),
         permissions = self.table(Rules);
       return {
+        activity: ({ person, line }, ctx) =>
+          self.tx(async (tx) => {
+            const before = (await tx.get(history, { person }))?.entries ?? [];
+            if (!line) return before;
+            const entries = [line, ...before.filter((r) => r.id !== line.id)]
+              .sort((a, b) => b.at - a.at)
+              .slice(0, 50);
+            tx.put(history, { person, entries });
+            return entries;
+          }, ctx),
         policy: ({ person, slot, revision, rules }, ctx) =>
           self.tx(async (tx) => {
             const key = { person, slot };
@@ -117,6 +158,7 @@ export default defineFacet((host) => {
             return {
               thing: r.thing,
               token: r.token,
+              revision: policy?.revision ?? "",
               rules: policy?.rules ?? [],
             };
           }, ctx),
@@ -160,6 +202,12 @@ export default defineFacet((host) => {
         configure: ({ action, slot, value }, ctx) =>
           serial(async () => {
             try {
+              if (action === "preview")
+                return JSON.stringify(review.preview(value, person));
+              if (action === "activity")
+                return JSON.stringify(
+                  await index.activity({ person, line: null }, ctx),
+                );
               if (!slots.some((x) => x.id === slot)) return "invalid";
               const thing = await until(account.thing, (id) => id !== "", ctx);
               const current = await index.read({ person, slot }, ctx);
@@ -249,50 +297,130 @@ export default defineFacet((host) => {
             (await sessionOwner(workspace, ctx));
           const person = await check();
           if (!person) throw forbidden("Owner-only session required");
-          let result: string;
-          try {
-            const input = JSON.parse(raw);
-            const slot = slotFor(input);
-            const ref = await index.read({ person, slot }, ctx);
+          const scope = { person, workspace, thing };
+          const envelope = JSON.parse(raw);
+          const ticket =
+            typeof envelope.resume === "string" ? envelope.resume : undefined;
+          const proposal = ticket ? review.claim(ticket, scope) : undefined;
+          if (ticket && !proposal)
+            return JSON.stringify({ status: "review_unavailable" });
+          const input = proposal ? JSON.parse(proposal.raw) : envelope;
+          const batch = input.batch === true;
+          delete input.batch;
+          const slot = slotFor(input);
+          const ref = await index.read({ person, slot }, ctx);
+          const rule = decision(slot, input.op, ref?.rules ?? []);
+          const op = input.op === undefined ? "status" : input.op;
+          const operation = operations.includes(op) ? op : "unsupported";
+          const line = {
+            id: ticket || randomUUID(),
+            at: Date.now(),
+            operation,
+            rule: proposal ? "ask" : rule,
+          };
+          const log = async (outcome: string) => {
+            await index.activity({ person, line: { ...line, outcome } }, ctx);
+          };
+          let dispatched = false;
+          const perform = async (): Promise<string> => {
+            const status = (status: string) => JSON.stringify({ status });
+            if (
+              !ref ||
+              ref.thing !== (await until(account.thing, (id) => id !== "", ctx))
+            )
+              return status("not_connected");
+            if (rule === "never") return status("permission_denied");
+            if (proposal && ticket) {
+              if (
+                rule !== "ask" ||
+                proposal.token !== ref.token ||
+                proposal.revision !== ref.revision
+              )
+                return status("permission_denied");
+              const request = envelope.request as RequestId;
+              const deadline = AbortSignal.timeout(
+                Math.max(1, proposal.expires - Date.now()),
+              );
+              const wait = withAbortSignal(
+                ctx.abortSignal
+                  ? AbortSignal.any([ctx.abortSignal, deadline])
+                  : deadline,
+                ctx,
+              );
+              const outcome = await until(
+                (await ctx.get(RequestOutcomeOf, { request })).outcome,
+                (o) => o.kind !== "open",
+                wait,
+              );
+              if (!review.settle(ticket, outcome))
+                return status(
+                  outcome.kind === "expired" ? "expired" : "declined",
+                );
+            } else if (rule === "ask") {
+              if (batch) return status("batch_requires_single");
+              const id = review.open(scope, JSON.stringify(input), ref);
+              line.id = id;
+              return JSON.stringify({ status: "ask", ticket: id, person });
+            }
+            // The grant is for a single provider mutation, not every RPC a handler might issue.
             const permitted = async () => {
-              if (!ref || (await check()) !== person) return false;
+              if (proposal && Date.now() >= proposal.expires) return false;
+              if ((await check()) !== person) return false;
               const live = await index.read({ person, slot }, ctx);
               return (
                 live?.thing === ref.thing &&
                 live.token === ref.token &&
-                allowed(slot, input.op, live.rules)
+                live.revision === ref.revision &&
+                decision(slot, input.op, live.rules) === rule
               );
             };
-            const run = (secret: string) =>
-              execute(
-                input,
-                secret,
-                ctx.abortSignal
-                  ? AbortSignal.any([
-                      ctx.abortSignal,
-                      AbortSignal.timeout(60000),
-                    ])
-                  : AbortSignal.timeout(60000),
-                permitted,
-              );
-            result =
-              ref &&
-              ref.thing === (await until(account.thing, (id) => id !== "", ctx))
-                ? !allowed(slot, input.op, ref.rules)
-                  ? JSON.stringify({ status: "permission_denied" })
-                  : await withSecret(
-                      vault,
-                      { thing: ref.thing, token: ref.token },
-                      (bytes) => run(new TextDecoder().decode(bytes)),
-                      ctx,
-                    )
-                : JSON.stringify({ status: "not_connected" });
+            if (!(await permitted())) return status("permission_denied");
+            await log("unconfirmed");
+            dispatched = true;
+            let used = false;
+            const beforeWrite = async () => {
+              if (used) return false;
+              used = true;
+              return permitted();
+            };
+            const timeout = AbortSignal.timeout(60000);
+            return withSecret(
+              vault,
+              { thing: ref.thing, token: ref.token },
+              (bytes) =>
+                execute(
+                  input,
+                  new TextDecoder().decode(bytes),
+                  ctx.abortSignal
+                    ? AbortSignal.any([ctx.abortSignal, timeout])
+                    : timeout,
+                  beforeWrite,
+                ),
+              ctx,
+            );
+          };
+          let result: string;
+          try {
+            result = await perform();
             if (result.length > 32000) throw Error();
+            await log(
+              JSON.parse(result).status === "ask"
+                ? "requested"
+                : outcomeOf(result),
+            );
           } catch {
+            const status = dispatched
+              ? "uncertain"
+              : proposal && Date.now() >= proposal.expires
+                ? "expired"
+                : "review_unavailable";
             result = JSON.stringify({
-              status: "uncertain",
-              error: "Unavailable. Do not retry automatically.",
+              status,
+              error: "Do not retry automatically.",
             });
+            await log(status).catch(() => {});
+          } finally {
+            if (ticket) review.remove(ticket);
           }
           if ((await check()) !== person)
             throw forbidden(

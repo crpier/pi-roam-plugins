@@ -27,6 +27,8 @@ export async function change(
     try {
       result = JSON.parse(await call({ ...rest, id }));
     } catch {}
+    if (!verified.length && result?.status === "batch_requires_single")
+      return JSON.stringify(result);
     if (result?.status !== "updated" || result.id !== id)
       return JSON.stringify({
         status: "incomplete",

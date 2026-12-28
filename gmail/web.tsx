@@ -1,3 +1,6 @@
+import { requestForm } from "@earendil-works/pi-roam/v1/web";
+import { Consent } from "./approval.ts";
+import { ApprovalForm } from "./approval-form.tsx";
 import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
 import { Setup } from "./setup.tsx";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
@@ -7,12 +10,17 @@ import { gmail, Gmail, switches } from "./contract.ts";
 const words = gmail.messages({
   en: {
     title: "Gmail",
+    review: "Review Gmail change",
     note: "Owner-only sessions. Search, archive, label and draft emails on request. Results may reach the model and stay in history.",
     hidden: "No Gmail here or below.",
     read: "Use Gmail",
   },
 });
 export default defineFacet((_host, self) => {
+  requestForm(self, Consent, ApprovalForm, {
+    title: words.message("review"),
+    icon: DescriptionIcon,
+  });
   preferenceSection(self, {
     name: "raccoon-gmail",
     title: words.message("title"),

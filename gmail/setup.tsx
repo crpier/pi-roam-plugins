@@ -6,7 +6,7 @@ import {
   RowNote,
 } from "@earendil-works/pi-roam/v1/web";
 import { accountSetup } from "./contract.ts";
-import { controls, validRules } from "./policy.ts";
+import { controls, mode, validRules } from "./policy.ts";
 import { slots, port } from "./options.ts";
 export function Setup() {
   const me = useMe();
@@ -26,6 +26,7 @@ export function Setup() {
           minutes.
         </RowNote>
       )}
+      <Activity key={me.person} />
       {slots.map((slot) => (
         <Connection key={me.person + slot.id} slot={slot} />
       ))}
@@ -183,11 +184,10 @@ function Permissions({ slot }: { slot: string }) {
           : "Loading permissions…"}
       </p>
     );
-  async function toggle(id: string) {
+  async function toggle(id: string, choice: string) {
     if (!api || !policy) return;
-    const rules = policy.rules.includes(id)
-      ? policy.rules.filter((x) => x !== id)
-      : [...policy.rules, id];
+    const rules = policy.rules.filter((x) => x !== id && x !== "ask:" + id);
+    if (choice !== "never") rules.push(choice === "ask" ? "ask:" + id : id);
     const value = JSON.stringify({ revision: policy.revision, rules });
     try {
       const r = await run((c) =>
@@ -201,22 +201,86 @@ function Permissions({ slot }: { slot: string }) {
   return (
     <div>
       <p>
-        Allow changes in enabled owner-only sessions without further
-        confirmation:
+        Ask requires one approval per change. Allow needs no further
+        confirmation.
       </p>
       {controls
         .filter((c) => c.slot === slot)
         .map((c) => (
-          <label key={c.id} style={{ display: "block" }}>
-            <input
-              type="checkbox"
-              disabled={!api || pending}
-              checked={policy.rules.includes(c.id)}
-              onChange={() => void toggle(c.id)}
-            />{" "}
+          <label
+            key={c.id}
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              gap: 12,
+              marginBlock: 8,
+            }}
+          >
             {c.label}
+            <select
+              value={mode(policy.rules, c.id)}
+              disabled={!api || pending}
+              onChange={(e) => void toggle(c.id, e.currentTarget.value)}
+            >
+              <option value="never">Never</option>
+              <option value="ask">Ask</option>
+              <option value="allow">Allow</option>
+            </select>
           </label>
         ))}
     </div>
+  );
+}
+
+type Entry = {
+  id: string;
+  at: number;
+  operation: string;
+  rule: string;
+  outcome: string;
+};
+function Activity() {
+  const state = useHeld(accountSetup, {}, [] as const);
+  const held = state.kind === "ready" ? state.held : undefined;
+  const { run, pending } = useAction(held);
+  const [entries, set] = useState<Entry[] | null>();
+  async function refresh() {
+    if (!held) return;
+    try {
+      const r = await run((c) =>
+        held.plain.configure({ action: "activity", slot: "", value: "" }, c),
+      );
+      set(r.kind === "done" ? JSON.parse(r.value) : null);
+    } catch {
+      set(null);
+    }
+  }
+  return (
+    <section style={{ marginBlock: 16 }}>
+      <button disabled={pending || !held} onClick={() => void refresh()}>
+        {entries ? "Refresh activity" : "Show recent activity"}
+      </button>
+      {entries === null && <p role="alert">Could not load activity.</p>}
+      {entries && (
+        <>
+          <p>
+            {entries.length
+              ? "Last 50 calls. No message content."
+              : "No calls yet."}
+          </p>
+          <div style={{ maxHeight: 280, overflow: "auto" }}>
+            {entries.map((e) => (
+              <p key={e.id}>
+                <strong>
+                  {e.operation} · {e.outcome.replaceAll("_", " ")}
+                </strong>
+                <br />
+                {new Date(e.at).toLocaleString()} · {e.rule}
+              </p>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
   );
 }

@@ -5,38 +5,53 @@ export const controls = [
 ] as const;
 
 export function validRules(slot: string, rules: unknown): rules is string[] {
+  if (!Array.isArray(rules)) return false;
+  const known = controls
+    .filter((c) => c.slot === slot)
+    .map((c) => c.id as string);
+  const ids = rules.map((r) =>
+    typeof r === "string" ? r.replace(/^ask:/, "") : "",
+  );
   return (
-    Array.isArray(rules) &&
-    new Set(rules).size === rules.length &&
-    rules.every((id) => controls.some((c) => c.slot === slot && c.id === id))
+    known.length > 0 &&
+    new Set(ids).size === ids.length &&
+    ids.every((id) => known.includes(id))
   );
 }
-
-// Only the server derives the operation from the same input the provider receives.
-export function allowed(slot: string, op: unknown, rules: unknown) {
-  if (!validRules(slot, rules)) return false;
+export function mode(rules: string[], id: string) {
+  return rules.includes(id)
+    ? "allow"
+    : rules.includes("ask:" + id)
+      ? "ask"
+      : "never";
+}
+export function decision(slot: string, op: unknown, rules: unknown) {
+  if (!validRules(slot, rules)) return "never";
   switch (op) {
     case undefined:
     case "status":
     case "ids":
     case "search":
+    case "labels":
     case "thread":
     case "read":
-    case "labels":
-      return slot === "mail";
+      return slot === "mail" ? "allow" : "never";
     case "labelStatus":
-      return slot === "labels";
+      return slot === "labels" ? "allow" : "never";
     case "draft":
-      return slot === "mail" && rules.includes("draft");
+      return mode(rules, "draft");
     case "archive":
     case "file":
     case "label":
     case "unlabel":
-      return slot === "mail" && rules.includes("file");
+      return mode(rules, "file");
     case "create":
     case "rename":
-      return slot === "labels" && rules.includes("manage");
+      return mode(rules, "manage");
     default:
-      return false;
+      return "never";
   }
+}
+export function allowed(slot: string, op: unknown, rules: unknown) {
+  return decision(slot, op, rules) === "allow";
 }

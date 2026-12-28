@@ -13,11 +13,13 @@ Results can persist in Pi conversation history and reach the selected model. Use
 
 `change({op:'file',id,label})` combines applying an existing user label and removing INBOX in one message operation. For archive, file, label and unlabel, replace `id` with `ids` for 1–10 distinct message IDs. Each change reads back its own result. Batches stop on the first unverified item, do not roll back prior successes and must never be replayed blindly. Lost replies and permission changes can leave effects unknown. Check optional administration via `read({op:'labelStatus'})`. With separate label administration consent only: `create` takes `name`, `rename` takes `label` and `name`. No implicit parent creation.
 
-## Write permissions (0.4.0)
+## Approvals and activity (0.5.0)
 
-Gmail starts read-only at the plugin level, including on upgrade. Google OAuth scopes are unchanged. In Preferences → Gmail (or Accounts → Gmail), connect first, then opt in separately to drafts, filing, and label administration. Administration also requires the optional labels grant. Settings apply to all enabled owner-only sessions, not individual requests; there is no confirmation card. Disabling a permission cannot recall a request already sent. Disconnecting resets that grant’s switches. A stale settings update requires reopening the panel.
+In Preferences → Gmail (or Accounts → Gmail), connect first and choose **Never** (default), **Ask**, or **Allow** independently for drafts, filing and label administration. Existing 0.4.x opt-ins remain Allow. Administration still requires the separate labels grant. Disconnect resets that grant's rules. Google scopes are unchanged. Provider discovery reports Google capabilities, not local permissions.
 
-On `permission_denied`, stop. Do not retry or use another route. Provider discovery reports Google capabilities, not local permissions.
+Ask raises an owner approval in the conversation and Inbox. Check all fields before choosing **Allow once**. For filing, check message and label IDs against Gmail. Ask requires one message per tool invocation: `batch_requires_single` means a multi-ID batch was refused. Allow still supports batches. Changes in audience, settings or grants can prevent a write even after approval. Already submitted changes cannot be recalled. On refusal, expiry, lost review or uncertain outcome, stop; never replay or work around the decision.
+
+The review preview lives in server memory for at most five minutes and cannot resume after a server restart. The request uses an opaque identifier, not the draft. Tool arguments and results can still persist in session history. **Show recent activity** loads the last 50 calls per owner, including after disconnect. Refresh manually. Entries record time, operation, rule and outcome, not message content, addresses, IDs or queries. `requested` means a review was requested, not proof it is still open. `unconfirmed` or `uncertain` means verify in Gmail before doing anything else.
 
 ## Native setup
 
