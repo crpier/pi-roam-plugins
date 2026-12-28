@@ -2,7 +2,7 @@
 
 A collection of independent tools, integrations and UI customizations. Pick the plugins you want. None requires Raccoon, a shared account, or another plugin from this repository. Historical plugin identifiers (including `raccoon.*`) are deliberately retained to avoid changing namespaces.
 
-**Early access.** Targets Pi Roam 1.10.0 and Node 26.15.1 or later in the Node 26 line. This collection is not an official Pi distribution. Native Google and Supadata clients and portable deployment examples have not been verified against live services. Review costs and data access before enabling.
+**Early access.** Targets Pi Roam 1.10.0 and Node 26.15.1 or later in the Node 26 line. This collection is not an official Pi distribution. The release checks use synthetic data, not live provider accounts. Review costs and data access before enabling.
 
 ## Install one plugin
 
@@ -43,6 +43,7 @@ Run as the Pi owner, with the appropriate Pi selector if needed. Keep that folde
 | --- | --- |
 | [threads](threads/) | Inbox, working, snoozed and settled sessions; sidebar replacement |
 | [delegation](delegation/) | Opt-in recursive delegation using native subagent conversations |
+| [worktrees](worktrees/) | Git isolation instructions for agents and subagents, not enforced permissions |
 | [subagent-status](subagent-status/) | Recover completed rows after a worker restart (Pi Roam #13607) |
 | [scheduler](scheduler/) | One-off and repeating prompts across sessions |
 | [goal](goal/) | A goal with completion checks and automatic follow-ups |
