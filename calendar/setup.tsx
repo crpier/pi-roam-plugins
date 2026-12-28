@@ -20,10 +20,10 @@ export function Setup() {
       {port !== 0 && (
         <RowNote>
           Choose your Google Desktop OAuth client JSON. Google redirects to
-          127.0.0.1:{port} on the Pi. For a remote Pi, first forward that
-          loopback port over SSH. Use the same Google account for every grant in
-          this plugin. Account identity is not checked. Finish within five
-          minutes.
+          127.0.0.1:{port} on the Pi. On a remote Pi, the return page may not
+          load. Paste its address here instead. Use the same Google account for
+          every grant in this plugin. Account identity is not checked. Finish
+          within five minutes.
         </RowNote>
       )}
       {slots.map((slot) => (
@@ -58,11 +58,11 @@ function Connection({ slot }: { slot: (typeof slots)[number] }) {
       live = false;
     };
   }, [api, overlap, slot.id]);
-  async function act(action: string, file?: File) {
+  async function act(action: string, file?: File, callback = "") {
     if (!api) return;
     note("");
     try {
-      let value = "";
+      let value = action === "finish" ? callback : "";
       if (action === "begin") {
         if (!file || file.size > 16384) {
           note("Select a Desktop client JSON file.");
@@ -87,7 +87,11 @@ function Connection({ slot }: { slot: (typeof slots)[number] }) {
         set(v);
         link("");
       } else {
-        if (v !== "Waiting for Google consent.") link("");
+        if (
+          v !== "Waiting for Google consent." &&
+          !v.startsWith("Invalid return URL.")
+        )
+          link("");
         note(v);
       }
     } catch {

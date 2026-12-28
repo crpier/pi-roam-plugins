@@ -1,3 +1,5 @@
+import { cp, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,10 +18,25 @@ for (const [id, viewport] of [
   test(
     `Google controls: ${id}`,
     { skip: !process.env.CHROMIUM_BIN },
-    async () => {
+    async (t) => {
+      const tmp = await mkdtemp(resolve(tmpdir(), "google-test-"));
+      t.after(() => rm(tmp, { recursive: true, force: true }));
+      const plugin = resolve(tmp, id);
+      await cp(resolve(import.meta.dirname, "..", id), plugin, {
+        recursive: true,
+        filter: (path) => !path.endsWith("/node_modules"),
+      });
+      const options = resolve(plugin, "options.ts");
+      await writeFile(
+        options,
+        (await readFile(options, "utf8")).replace(
+          /port: number = 4582[12];/,
+          "port: number = 0;",
+        ),
+      );
       const page = await openPage(
         {
-          plugins: [resolve(import.meta.dirname, "..", id)],
+          plugins: [plugin],
           as: owner,
           viewport,
         },
@@ -49,7 +66,7 @@ for (const [id, viewport] of [
           true,
         );
         await b.evaluate(
-          `(()=>{const input=document.querySelector('fieldset input'); const t=new DataTransfer();t.items.add(new File(['{}'],'client_secret_synthetic_example_filename.json'));input.files=t.files;input.dispatchEvent(new Event('change',{bubbles:true}));input.closest('fieldset').scrollIntoView({block:'center'});return true})()`,
+          `(()=>{const input=document.querySelector('fieldset input'); const t=new DataTransfer();t.items.add(new File([JSON.stringify({installed:{client_id:'fixture.apps.googleusercontent.com',client_secret:'synthetic'}})],'client_secret_synthetic_example_filename.json'));input.files=t.files;input.dispatchEvent(new Event('change',{bubbles:true}));input.closest('fieldset').scrollIntoView({block:'center'});return true})()`,
         );
         await wait(
           `document.body.innerText.includes('Change file') && !document.querySelector('fieldset button:last-child').disabled`,
@@ -61,6 +78,22 @@ for (const [id, viewport] of [
           await b.evaluate(
             `Array.from(document.querySelectorAll('fieldset')).every(x=>x.scrollWidth<=x.clientWidth+1&&x.getBoundingClientRect().right<=innerWidth)`,
           ),
+        );
+        await b.evaluate(
+          `document.querySelector('fieldset button:last-child').click()`,
+        );
+        await wait(`!!document.querySelector('fieldset input[type=password]')`);
+        await b.evaluate(
+          `(()=>{const input=document.querySelector('fieldset input[type=password]');input.value='https://invalid.example/';input.closest('fieldset').querySelector('button').click();return true})()`,
+        );
+        await wait(
+          `document.body.innerText.includes('Invalid return URL') && document.querySelector('fieldset input[type=password]').value===''`,
+        );
+        await b.evaluate(
+          `document.querySelector('fieldset button:last-child').click()`,
+        );
+        await wait(
+          `document.querySelectorAll('fieldset input[type=file]').length===2`,
         );
       } catch (e) {
         console.error(

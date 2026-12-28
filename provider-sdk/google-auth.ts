@@ -54,6 +54,7 @@ export function googleAuth(port: number, slots: readonly GoogleSlot[]) {
     client_secret: string;
     code_verifier: string;
     redirect_uri: string;
+    state: string;
     code?: string;
     close: () => void;
   };
@@ -69,6 +70,27 @@ export function googleAuth(port: number, slots: readonly GoogleSlot[]) {
     }
     if (action === "finish") {
       if (!flow) return { message: "Connection expired. Start again." };
+      // A remote browser cannot reach this Pi's loopback. Parse the owner's
+      // pasted response as data only. Never fetch, log or echo the URL.
+      if (!flow.code && value) {
+        const prefix = flow.redirect_uri + "?";
+        const params = new URLSearchParams(value.slice(prefix.length));
+        if (
+          !value.startsWith(prefix) ||
+          value.includes("#") ||
+          params.getAll("state").length !== 1 ||
+          params.get("state") !== flow.state ||
+          params.getAll("code").length !== 1 ||
+          !params.get("code") ||
+          params.has("error")
+        ) {
+          return {
+            message:
+              "Invalid return URL. Copy the full address from this sign-in’s redirect tab.",
+          };
+        }
+        flow.code = params.get("code")!;
+      }
       if (!flow.code) return { message: "Waiting for Google consent." };
       const { client_id, client_secret, code_verifier, code } = flow;
       flow.close();
@@ -93,13 +115,24 @@ export function googleAuth(port: number, slots: readonly GoogleSlot[]) {
     if (pending && !flow)
       return { message: "Another connection is in progress. Try again later." };
     flow?.close();
-    const { client_id, client_secret } = JSON.parse(value).installed;
-    check(
-      typeof client_id === "string" &&
-        /^[\w.-]+\.apps\.googleusercontent\.com$/.test(client_id) &&
-        typeof client_secret === "string" &&
-        client_secret.length > 0,
-    );
+    const invalid = {
+      message:
+        "Choose a Google OAuth Desktop app JSON file, not a web client or service account.",
+    };
+    let client;
+    try {
+      client = JSON.parse(value)?.installed;
+    } catch {
+      return invalid;
+    }
+    const { client_id, client_secret } = client ?? {};
+    if (
+      typeof client_id !== "string" ||
+      !/^[\w.-]+\.apps\.googleusercontent\.com$/.test(client_id) ||
+      typeof client_secret !== "string" ||
+      !client_secret
+    )
+      return invalid;
     const state = random(),
       code_verifier = random();
     const server = createServer(
@@ -139,6 +172,7 @@ export function googleAuth(port: number, slots: readonly GoogleSlot[]) {
       client_id,
       client_secret,
       code_verifier,
+      state,
       redirect_uri: "",
       close() {
         if (pending === next) pending = undefined;

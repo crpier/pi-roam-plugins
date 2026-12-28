@@ -10,7 +10,7 @@ type Props = {
   message: string;
   disabled: boolean;
   pending: boolean;
-  act: (action: string, file?: File) => Promise<void>;
+  act: (action: string, file?: File, callback?: string) => Promise<void>;
   children?: ReactNode;
 };
 const row = {
@@ -29,6 +29,7 @@ export function GoogleControls({
   act,
   children,
 }: Props) {
+  const callback = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [filename, setName] = useState("");
   const [reading, setReading] = useState(false);
@@ -82,12 +83,42 @@ export function GoogleControls({
           <a target="_blank" rel="noopener noreferrer" href={url}>
             Authorize with Google ↗
           </a>
-          <p>After consenting, return here.</p>
+          <p>
+            After Google opens the return page, come back here. If the page
+            can’t load, copy its full address into the private field below.
+            Never share it in chat.
+          </p>
+          <label style={{ display: "grid", gap: 6, marginBlock: 12 }}>
+            Return URL (only if the page failed to load)
+            <input
+              ref={callback}
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={16384}
+              placeholder="http://127.0.0.1:…"
+              style={{
+                font: "inherit",
+                color: "inherit",
+                background: "transparent",
+                padding: 10,
+                borderRadius: 8,
+                border:
+                  "1px solid color-mix(in srgb, currentColor 32%, transparent)",
+                minWidth: 0,
+              }}
+            />
+          </label>
           <div style={row}>
             <Button
               style={button}
               pending={pending}
-              onClick={() => void act("finish")}
+              onClick={() => {
+                const field = callback.current;
+                const value = field?.value.trim() ?? "";
+                if (field) field.value = "";
+                void act("finish", undefined, value);
+              }}
             >
               Finish connection
             </Button>

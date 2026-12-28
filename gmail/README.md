@@ -24,10 +24,7 @@ The review preview lives in server memory for at most five minutes and cannot re
 ## Native setup
 
 1. Install the plugin folder on Pi Roam 1.10.0 (Node 26). Use a trusted, private Pi. In Google Cloud, enable the relevant Workspace MCP access for the account and obtain an OAuth **Desktop app** client JSON. The same client can be used for both Raccoon Google plugins. Never paste it into chat.
-2. If the browser and Pi are on different computers, forward the callback temporarily from the browser computer using SSH. Replace HOST with your Pi server. Leave it running until consent finishes. No inbound public endpoint is needed.
-
-   `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:45821:127.0.0.1:45821 HOST`
-
+2. If the browser is on a different computer, the final loopback return page may not load. Copy its full address from your own Google sign-in into the masked Return URL field in the same private Pi settings panel before finishing. Use trusted HTTPS. Never send that address to an agent, chat or third party. SSH forwarding is not required.
 3. In Preferences → Gmail, select the client file, start the connection, open the Google link and grant consent privately. Return to Preferences and finish within five minutes. The plugin binds only to IPv4 loopback on port 45821 during consent. PKCE and a one-time state bind the callback. Stop forwarding when done.
 4. Scopes: `gmail.readonly`, `gmail.messages.modify`, `gmail.drafts.create`. Optional label administration requests only `gmail.labels` as a separate grant. Check `labelStatus` before use. Choose the **same account** at each consent; grant identity is not cross-checked. Optional grants are not needed for reads. The owner settings page shows local configuration, not provider availability. Ask for status to check tool discovery without fetching personal content.
 5. Disconnect in settings to forget a local grant. To revoke access at Google, manage connected apps there. A shared client may affect other grants. Pi Secrets protects credentials at rest, not against other trusted code running as Pi. Review Workspace data retention requirements before use; disconnection does not scrub chats or backups.

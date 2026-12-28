@@ -170,3 +170,47 @@ for (const permit of [false, true])
         : [],
     );
   });
+
+test("private remote return validates the exact grant and exchanges a synthetic code once", async (t) => {
+  const p = googleProvider(config);
+  const setup = (action, value, who = "owner") =>
+    p.configure(who, "sample", action, value, signal);
+  t.after(() => setup("cancel", ""));
+  for (const value of ["not json", JSON.stringify({ web: installed })])
+    assert.match((await setup("begin", value)).message, /Desktop app/);
+  const link = new URL(
+    (await setup("begin", JSON.stringify({ installed }))).message,
+  );
+  const redirect = link.searchParams.get("redirect_uri");
+  const value =
+    redirect +
+    "?" +
+    new URLSearchParams({
+      state: link.searchParams.get("state"),
+      code: "synthetic/test",
+    });
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push([url, init.body.get("code"), init.body.get("redirect_uri")]);
+    return Response.json({
+      scope,
+      access_token: "fixture",
+      refresh_token: "fixture-refresh",
+    });
+  });
+  assert.match((await setup("finish", value, "other")).message, /expired/);
+  for (const wrong of [
+    value.replace(redirect, "https://invalid.example/"),
+    value + "&state=other",
+    value + "&code=other",
+    value.replace("state=", "state=bad"),
+    value + "&error=denied",
+  ])
+    assert.match((await setup("finish", wrong)).message, /Invalid return URL/);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await setup("finish", value), { secret });
+  assert.match((await setup("finish", value)).message, /expired/);
+  assert.deepEqual(calls, [
+    ["https://oauth2.googleapis.com/token", "synthetic/test", redirect],
+  ]);
+});
