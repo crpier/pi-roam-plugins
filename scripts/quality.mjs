@@ -98,6 +98,7 @@ const sdk = dirname(require.resolve('@earendil-works/pi-roam/tsconfig.plugin.jso
 for (const path of globSync('../plugins/*/plugin.json', {cwd: sdk})) known.add(json(resolve(sdk, path)).name);
 const requires = new Map();
 const jobs = [
+  ['.', 'python3', '-B', 'youtube/test_video_index.py'],
   ['.', process.execPath, 'scripts/provider-sdk.mjs'],
   ['.', process.execPath, '--test', 'provider-sdk/provider.test.mjs', 'provider-sdk/review.test.mjs', 'provider-sdk/integrations.test.mjs'],
 ];

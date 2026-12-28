@@ -1,3 +1,4 @@
+import { setup as youtubeSetup } from "../youtube/plugin/contract.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, cp, rm, writeFile } from "node:fs/promises";
@@ -97,14 +98,19 @@ test("native scheduler author, direct owner, unknown author, grant revision and 
   let server, h;
   try {
     const plugins = [];
-    for (const id of ["gmail", "calendar", "transcripts"]) {
+    for (const id of ["gmail", "calendar", "transcripts", "youtube/plugin"]) {
       const folder = join(dir, id);
       plugins.push(folder);
       await cp(join(import.meta.dirname, "..", id), folder, {
         recursive: true,
         filter: (f) => !f.endsWith("node_modules") && !f.endsWith(".mjs"),
       });
-      if (id !== "transcripts")
+      if (id === "youtube/plugin")
+        await writeFile(
+          join(folder, "read.ts"),
+          `export function reader(){return async ({view},check)=>{await check();return JSON.stringify(view==='index'?{rows:[{video:'fixture0001'},{video:'another0001'}]}:{rows:[]})}}`,
+        );
+      else if (id !== "transcripts")
         await writeFile(
           join(folder, "provider.ts"),
           `export const slotFor=()=> '${id === "calendar" ? "edit" : "mail"}';export async function testConnection(){return 'fixture'} export async function configure(){return {secret:'fixture'}} export async function execute(input,secret,signal,check){if(!await check())throw Error();return JSON.stringify({status:'${id === "calendar" ? "verified" : "ready"}'})}`,
@@ -218,6 +224,26 @@ test("native scheduler author, direct owner, unknown author, grant revision and 
         assert.match(await running, re);
         assert.doesNotMatch(await api("activity"), /fixture|private sample/);
       }
+      const page = "youtube__tools__index({includeCache:true})";
+      const joined = await submit(page, null);
+      assert.match(
+        joined,
+        /fixture0001.*transcript.*ready.*another0001.*not_ready/,
+      );
+      assert.doesNotMatch(joined, /fixture body/);
+      assert.doesNotMatch(await submit(page), /fixture0001/);
+      const youtube = await c.get(youtubeSetup, {});
+      for (const feed of ["catalog", "status", "likes_status"]) {
+        const denied = JSON.parse(
+          await youtube.access({ feed, mode: "deny", revision: "initial" }, c),
+        );
+        assert.doesNotMatch(await submit(page, null), /fixture0001/);
+        await youtube.access(
+          { feed, mode: "allow", revision: denied.revision },
+          c,
+        );
+      }
+      assert.doesNotMatch(await youtube.activity({}, c), /fixture0001/);
       await grant(vids, ["scheduled:cache"]);
       assert.match(await submit(read), /fixture body/);
       assert.match(

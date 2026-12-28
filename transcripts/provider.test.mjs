@@ -154,3 +154,33 @@ test("poll-only never claims; revoked grant stops before lookup; saved job is re
     "https://api.supadata.ai/v1/transcript/fixture-job",
   );
 });
+import { availability } from "./provider.ts";
+test("index availability uses only presence reads, never exposes text or polls", async (t) => {
+  const network = t.mock.method(globalThis, "fetch", async () => {
+    throw Error();
+  });
+  let reads = 0;
+  const check = async (ids) =>
+    JSON.parse(
+      await availability(
+        ids,
+        new AbortController().signal,
+        async (source, expect, state, value) => {
+          assert.deepEqual([expect, state, value], ["presence", "", ""]);
+          reads++;
+          return {
+            state: source.endsWith("fixture0001") ? "ready" : "poll",
+            value: "private",
+          };
+        },
+      ),
+    );
+  assert.deepEqual(await check(["fixture0001", "another0001"]), {
+    status: "ready",
+    states: ["ready", "not_ready"],
+  });
+  for (const ids of [[], ["broken"], Array(11).fill("fixture0001")])
+    assert.equal((await check(ids)).status, "invalid_request");
+  assert.equal(reads, 2);
+  assert.equal(network.mock.callCount(), 0);
+});

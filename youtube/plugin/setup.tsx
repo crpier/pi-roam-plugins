@@ -24,6 +24,19 @@ function useStatus(overview?: Props) {
     held = state.kind === "ready" ? state.held : undefined;
   const { overlap, run, pending } = useAction(held);
   const [rows, set] = useState<State[] | null>();
+  const [summary, show] = useState<{
+    values: number[];
+    limited: boolean;
+  } | null>();
+  async function count() {
+    if (!held) return;
+    try {
+      const r = await run((c) => held.plain.overlap({}, c));
+      show(r.kind === "done" ? JSON.parse(r.value) : null);
+    } catch {
+      show(null);
+    }
+  }
   const [revision, refresh] = useState(0);
   const report = overview?.report,
     history = overview?.history;
@@ -56,6 +69,7 @@ function useStatus(overview?: Props) {
     };
   }, [person, held, overlap, report, history, revision]);
   async function toggle(i: number, enabled: boolean) {
+    show(undefined);
     const item = rows?.[i];
     if (!held || !item || !rows) return;
     try {
@@ -78,9 +92,12 @@ function useStatus(overview?: Props) {
   }
   return {
     rows,
+    summary,
+    count,
     disabled: !held || pending || rows === undefined,
     toggle,
     refresh: () => {
+      show(undefined);
       set(undefined);
       refresh((n) => n + 1);
     },
@@ -99,7 +116,7 @@ export function Setup() {
   );
 }
 function Owner() {
-  const { rows, disabled, toggle, refresh } = useStatus();
+  const { rows, disabled, toggle, refresh, summary, count } = useStatus();
   return (
     <div
       style={{
@@ -117,6 +134,57 @@ function Owner() {
       <Button hierarchy="secondary" disabled={disabled} onClick={refresh}>
         Refresh sync status
       </Button>
+      {rows && rows.every((r) => r.enabled) && (
+        <section>
+          <Button
+            disabled={disabled}
+            hierarchy="secondary"
+            onClick={() => void count()}
+          >
+            {summary ? "Refresh video overlap" : "Show video overlap"}
+          </Button>
+          {summary === null && (
+            <p role="status">
+              Index unavailable. All three imports are required.
+            </p>
+          )}
+          {summary && (
+            <>
+              <dl>
+                {[
+                  "Distinct videos",
+                  "Activity and likes",
+                  "Activity and playlists",
+                  "Likes and playlists",
+                  "All three",
+                ].map((label, i) => (
+                  <div
+                    key={label}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: 12,
+                      marginBlock: 6,
+                    }}
+                  >
+                    <dt>{label}</dt>
+                    <dd style={{ margin: 0 }}>
+                      <strong>{summary.values[i]?.toLocaleString()}</strong>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <RowNote>
+                Pairs include videos present in all three. Activity is not proof
+                of completion.
+                {summary.limited
+                  ? " Some imports are stale or incomplete."
+                  : ""}
+              </RowNote>
+            </>
+          )}
+        </section>
+      )}
       {!rows ? (
         <p role="status">
           {rows === null

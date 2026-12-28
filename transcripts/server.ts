@@ -43,6 +43,7 @@ import { integration, Tools, switches, accountSetup } from "./contract.ts";
 import { sessionOwner } from "./owner.ts";
 import {
   completeLimit,
+  availability,
   configure,
   execute,
   slotFor,
@@ -147,6 +148,11 @@ export default defineFacet((host, facet) => {
         cache: ({ person, source, expect, state, value }, ctx) =>
           self.tx(async (tx) => {
             const row = await tx.get(videos, { person, source });
+            if (expect === "presence")
+              return {
+                state: row?.state === "ready" ? "ready" : "",
+                value: "",
+              };
             if ((row?.state ?? "") === expect) {
               if (state) tx.put(videos, { person, source, state, value });
               else tx.delete(videos, { person, source });
@@ -395,6 +401,28 @@ export default defineFacet((host, facet) => {
             },
             dispatch: async (input, ref, beforeWrite) => {
               const timeout = AbortSignal.timeout(60000);
+              if (input.op === "availability") {
+                const result = await availability(
+                  input.ids,
+                  ctx.abortSignal
+                    ? AbortSignal.any([ctx.abortSignal, timeout])
+                    : timeout,
+                  (source) =>
+                    index.cache(
+                      {
+                        person,
+                        source,
+                        expect: "presence",
+                        state: "",
+                        value: "",
+                      },
+                      ctx,
+                    ),
+                );
+                return (await beforeWrite())
+                  ? result
+                  : JSON.stringify({ status: "permission_denied" });
+              }
               return withSecret(
                 vault,
                 { thing: ref.thing, token: ref.token },

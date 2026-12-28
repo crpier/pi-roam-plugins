@@ -85,6 +85,56 @@ export default defineFacet((host) => {
       const person = principal.person,
         index = self.get(Index, {});
       return {
+        overlap: async (_, ctx) => {
+          const permissions = () =>
+            Promise.all(
+              feeds.map((feed) =>
+                index.policy(
+                  { person, feed: feed.id, mode: "read", revision: "" },
+                  ctx,
+                ),
+              ),
+            );
+          const initial = await permissions();
+          const check = async () => {
+            const current = await permissions();
+            if (
+              current.some(
+                (p, i) => !p.enabled || initial[i]?.revision !== p.revision,
+              )
+            )
+              throw forbidden("Video index requires all feeds");
+          };
+          const data = JSON.parse(
+            await query(
+              { view: "index", summary: true },
+              check,
+              ctx.abortSignal,
+            ),
+          );
+          await check();
+          const { total, counts, coverage } = data;
+          const values = [
+            total,
+            counts?.activity_liked,
+            counts?.activity_saved,
+            counts?.liked_saved,
+            counts?.all_three,
+          ];
+          if (
+            data.error ||
+            !values.every((v) => Number.isSafeInteger(v) && v >= 0)
+          )
+            return "null";
+          return JSON.stringify({
+            values,
+            limited:
+              coverage?.stale !== false ||
+              !!coverage.likes_possibly_capped ||
+              !!coverage.likes_omitted ||
+              !!coverage.missing_membership_files,
+          });
+        },
         status: async (_, ctx) => {
           const summaries = await projections();
           ctx.abortSignal?.throwIfAborted();
@@ -135,20 +185,32 @@ export default defineFacet((host) => {
           const person = await sessionOwner(workspace, ctx);
           const args = JSON.parse(raw),
             input = args?.input,
-            feed = feedFor(input?.view);
+            feed = feedFor(input?.view),
+            required = input?.view === "index" ? feeds : feed ? [feed] : [];
           if (
             !person ||
             person !== args?.person ||
-            !feed ||
+            !required.length ||
             settings.value.value.includes("analyze")
           )
             throw forbidden("Owner request required");
           const policy = () =>
-            index.policy(
-              { person, feed: feed.id, mode: "read", revision: "" },
-              ctx,
+            Promise.all(
+              required.map((feed) =>
+                index.policy(
+                  { person, feed: feed.id, mode: "read", revision: "" },
+                  ctx,
+                ),
+              ),
             );
           const initial = await policy();
+          const enabled = initial.every((r) => r.enabled);
+          const revisions = initial.map((r) => r.revision).join(":");
+          if (input.view === "index" && args.recheck !== undefined) {
+            if (!enabled || args.recheck !== revisions)
+              throw forbidden("Access changed during transcript lookup");
+            return "ok";
+          }
           const id = randomUUID(),
             at = Date.now();
           const log = (outcome: string) =>
@@ -159,21 +221,22 @@ export default defineFacet((host) => {
                   id,
                   at,
                   operation: input.view,
-                  rule: initial.enabled ? "allow" : "never",
+                  rule: enabled ? "allow" : "never",
                   outcome,
                 },
               },
               ctx,
             );
-          if (!initial.enabled) {
+          if (!enabled) {
             await log("permission_denied");
             throw forbidden("YouTube feed disabled");
           }
           const check = async () => {
             const live = await policy();
             if (
-              !live.enabled ||
-              live.revision !== initial.revision ||
+              live.some(
+                (r, i) => !r.enabled || r.revision !== initial[i]?.revision,
+              ) ||
               settings.value.value.includes("analyze") ||
               (await sessionOwner(workspace, ctx)) !== person
             )
@@ -184,7 +247,9 @@ export default defineFacet((host) => {
             const result = await query(input, check, ctx.abortSignal);
             await check();
             await log(JSON.parse(result).error ? "failed" : "completed");
-            return result;
+            return input.view === "index" && args.annotate === true
+              ? JSON.stringify({ result, revisions })
+              : result;
           } catch (e) {
             await log("failed").catch(() => {});
             throw e;

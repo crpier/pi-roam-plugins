@@ -9,6 +9,7 @@ import {
   obj,
   str,
   int,
+  arr,
   bool,
   opt,
   withTicks,
@@ -45,6 +46,33 @@ function part(
       },
     ],
     tools: [
+      defineTool({
+        name: agentTool(Transcripts.name, "availability"),
+        description:
+          "On direct owner request only. Check native ready-cache status for 1–10 YouTube IDs in order, not transcript contents. No provider or polling. Unknown may mean blocked; do not retry or acquire.",
+        parameters: obj({ ids: arr(str({ min: 11, max: 11 })) }),
+        structuredOutputSchema: obj({ data: str() }),
+        execute: async ({ ids }, api, context) => {
+          const source = await api.commit(
+            (tx) => origin(tx, api.conversationId),
+            context,
+          );
+          if (
+            source?.kind !== "interactive" ||
+            ids.length < 1 ||
+            ids.length > 10 ||
+            !ids.every((id) => /^[\w-]{11}$/.test(id)) ||
+            !(await check(context))
+          )
+            throw forbidden(blocked);
+          const data = await send(
+            { source, args: { op: "availability", ids } },
+            context,
+          );
+          if (!(await check(context))) throw forbidden(blocked);
+          return answered({ data });
+        },
+      }),
       defineTool({
         name: agentTool(Transcripts.name, "read"),
         description:

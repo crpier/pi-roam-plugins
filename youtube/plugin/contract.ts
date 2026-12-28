@@ -19,12 +19,13 @@ export const YouTube = youtube.thing("tools", {
 });
 
 export const setup = youtube.remote("setup", {
-  version: 1,
+  version: 2,
   params: {},
   hostAddress: () => Server(),
   admission: obj({}),
   state: {},
   methods: {
+    overlap: method(obj({}), str()),
     status: method(obj({}), str()),
     activity: method(obj({}), str()),
     access: method(

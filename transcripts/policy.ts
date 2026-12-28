@@ -7,12 +7,12 @@ export const controls = [
 ];
 export const defaults = (_slot: string) => ["ask:acquire"];
 export const validRules = ruleSet(controls);
-export const operations = ["cache", "acquire", "poll"];
+export const operations = ["cache", "acquire", "poll", "availability"];
 export const successStatuses = ["ready"];
 export function decision(slot: string, op: unknown, rules: unknown) {
   if (!validRules(slot, rules)) return "never";
   if (op === "poll" && mode(rules, "acquire") !== "never") return "allow";
-  return op === "cache"
+  return op === "cache" || op === "availability"
     ? "allow"
     : op === "acquire"
       ? mode(rules, "acquire")

@@ -165,6 +165,7 @@ async function handle(
   signal: AbortSignal,
   cache: Cache,
   permitted?: () => Promise<boolean>,
+  presenceOnly = false,
 ) {
   const source = canonical(r.url),
     { find = "", cursor = 0, complete = false, cacheOnly = false } = r;
@@ -181,6 +182,10 @@ async function handle(
   // Recheck the live grant after any local guard queue, before claiming.
   if (signal.aborted || (permitted && !(await permitted())))
     return { status: "permission_denied" };
+  if (presenceOnly) {
+    const row = await cache(source, "presence", "", "");
+    return { status: row.state === "ready" ? "ready" : "not_ready" };
+  }
   function page(data: Transcript, cached: boolean) {
     if (complete) return whole(data, source, cached);
     const segments = [];
@@ -295,4 +300,38 @@ export async function execute(
           : "Transcript unavailable; submission may be billable. No automatic retry.",
     });
   }
+}
+
+// Same canonicalization and exclusion/legacy gate as a normal read. No secret,
+// no transcript body and no acquisition fallback, even on a guard error.
+export async function availability(
+  ids: unknown,
+  signal: AbortSignal,
+  cache: Cache,
+) {
+  if (
+    !Array.isArray(ids) ||
+    ids.length < 1 ||
+    ids.length > 10 ||
+    !ids.every((id) => typeof id === "string" && video.test(id))
+  )
+    return JSON.stringify({ status: "invalid_request" });
+  const states = [];
+  for (const url of ids) {
+    signal.throwIfAborted();
+    const result = await handle(
+      { url, cacheOnly: true },
+      "",
+      signal,
+      cache,
+      undefined,
+      true,
+    );
+    states.push(
+      result.status === "ready" || result.status === "not_ready"
+        ? result.status
+        : "unknown",
+    );
+  }
+  return JSON.stringify({ status: "ready", states });
 }
