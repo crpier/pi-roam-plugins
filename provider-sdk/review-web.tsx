@@ -1,3 +1,4 @@
+import { Button } from "@earendil-works/elanor-react";
 import { useEffect, useState } from "react";
 import type { Static } from "@earendil-works/pi-roam/v1";
 import {
@@ -8,6 +9,7 @@ import {
 import type { changeRequest, setupContract } from "./review-contract.ts";
 import type { ActivityLine } from "./review.ts";
 type Consent = ReturnType<typeof changeRequest>;
+const button = { borderRadius: 9, minHeight: 38, paddingInline: 14 };
 type Props = RequestFormProps<
   Static<Consent["input"]>,
   Static<Consent["answer"]>
@@ -95,14 +97,15 @@ export function reviewViews(
                   </div>
                 ))}
             </dl>
-            <button
+            <Button
+              style={button}
               disabled={form.pending}
               onClick={() =>
                 void form.answer({ confirmation: preview.confirmation })
               }
             >
               Allow once
-            </button>{" "}
+            </Button>{" "}
           </>
         ) : (
           <p>
@@ -111,9 +114,14 @@ export function reviewViews(
               : "This change is no longer available."}
           </p>
         )}
-        <button disabled={form.pending} onClick={() => void form.decline()}>
+        <Button
+          style={button}
+          hierarchy="secondary"
+          disabled={form.pending}
+          onClick={() => void form.decline()}
+        >
           Don’t allow
-        </button>
+        </Button>
         {form.failed && <p role="alert">Could not record your answer.</p>}
       </div>
     );
@@ -136,9 +144,14 @@ export function reviewViews(
     }
     return (
       <section style={{ marginBlock: 16 }}>
-        <button disabled={pending || !held} onClick={() => void refresh()}>
+        <Button
+          style={button}
+          hierarchy="secondary"
+          disabled={pending || !held}
+          onClick={() => void refresh()}
+        >
           {entries ? "Refresh activity" : "Show recent activity"}
-        </button>
+        </Button>
         {entries === null && <p role="alert">Could not load activity.</p>}
         {entries && (
           <>

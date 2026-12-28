@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { GoogleControls } from "./google-controls.tsx";
+import { useEffect, useState } from "react";
 import {
   useMe,
   useHeld,
@@ -42,7 +43,6 @@ function Connection({ slot }: { slot: (typeof slots)[number] }) {
     held = state.kind === "ready" ? state.held : undefined,
     api = held?.plain;
   const { run, overlap, pending } = useAction(held);
-  const field = useRef<HTMLInputElement>(null);
   const [status, set] = useState("loading"),
     [message, note] = useState(""),
     [url, link] = useState("");
@@ -58,20 +58,21 @@ function Connection({ slot }: { slot: (typeof slots)[number] }) {
       live = false;
     };
   }, [api, overlap, slot.id]);
-  async function act(action: string) {
+  async function act(action: string, file?: File) {
     if (!api) return;
     note("");
     try {
       let value = "";
-      if (action === "begin" && field.current) {
-        const file = field.current.files?.[0];
+      if (action === "begin") {
         if (!file || file.size > 16384) {
           note("Select a Desktop client JSON file.");
           return;
         }
         value = await file.text();
-        field.current.value = "";
-        if (!value) return;
+        if (!value) {
+          note("The selected file is empty.");
+          return;
+        }
       }
       const r = await run((c) =>
         api.configure({ action, value, slot: slot.id }, c),
@@ -94,49 +95,14 @@ function Connection({ slot }: { slot: (typeof slots)[number] }) {
     }
   }
   return (
-    <fieldset
+    <GoogleControls
+      label={slot.label}
+      status={status}
+      url={url}
+      message={message}
       disabled={pending || !api}
-      style={{
-        marginBlock: 16,
-        padding: 12,
-        border: "1px solid currentColor",
-        borderRadius: 8,
-        minWidth: 0,
-      }}
-    >
-      <legend>{slot.label}</legend>
-      {status === "configured" ? (
-        <>
-          Configured ·{" "}
-          <button onClick={() => void act("remove")}>Disconnect</button>
-        </>
-      ) : status !== "empty" ? (
-        status
-      ) : url ? (
-        <>
-          <a target="_blank" rel="noopener noreferrer" href={url}>
-            Authorize with Google ↗
-          </a>
-          <p>After consenting, return here.</p>
-          <button onClick={() => void act("finish")}>
-            Finish connection
-          </button>{" "}
-          <button onClick={() => void act("cancel")}>Cancel</button>
-        </>
-      ) : (
-        <>
-          <input
-            aria-label={slot.label}
-            style={{ maxWidth: "100%" }}
-            ref={field}
-            type="file"
-            autoComplete="off"
-            accept=".json"
-          />
-          <button onClick={() => void act("begin")}>Start connection</button>
-        </>
-      )}
-      <p role="status">{message}</p>
-    </fieldset>
+      pending={pending}
+      act={act}
+    />
   );
 }

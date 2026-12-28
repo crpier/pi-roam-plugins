@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 const root = resolve(import.meta.dirname, "..");
 const common = ["access", "owner", "http", "auth"];
-const google = [...common, "google-auth", "google"];
+const google = [...common, "google-auth", "google", "google-controls.tsx"];
 const reviewed = [
   "review",
   "review-contract",
