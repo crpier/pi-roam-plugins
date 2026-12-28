@@ -1,0 +1,16 @@
+{
+  "name": "raccoon-youtube",
+  "version": "0.5.0",
+  "private": true,
+  "scripts": { "test": "node --test *.test.mjs" },
+  "type": "module",
+  "peerDependencies": {
+    "@earendil-works/pi-roam": "1.10.0"
+  },
+  "exports": {
+    "./contract.ts": "./contract.ts"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-roam": "1.10.0"
+  }
+}

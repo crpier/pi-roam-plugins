@@ -24,6 +24,7 @@ const reviewed = [
   "review-web.tsx",
 ];
 const targets = {
+  "youtube/plugin": ["owner", "origin", "review", "review-server"],
   gmail: [...google, ...reviewed],
   calendar: [...google, ...reviewed],
   transcripts: [...common, ...reviewed],

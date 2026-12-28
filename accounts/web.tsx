@@ -23,7 +23,7 @@ function Accounts({ piece, onPiece }: PreferenceSectionProps) {
   if (!entries.length)
     return (
       <RowNote>
-        Enable Gmail, Video Transcripts or Google Calendar to manage a
+        Enable Gmail, YouTube, Video Transcripts or Google Calendar to manage a
         connection here.
       </RowNote>
     );

@@ -1,6 +1,7 @@
 // Only reviewed, self-contained preferences that need no nested route.
 const panels = [
   ["raccoon-gmail", "Gmail", "Google OAuth"],
+  ["raccoon-youtube", "YouTube", "Local Google exports"],
   ["raccoon-transcripts", "Video Transcripts", "Supadata API key"],
   ["raccoon-calendar", "Google Calendar", "Google OAuth"],
 ] as const;

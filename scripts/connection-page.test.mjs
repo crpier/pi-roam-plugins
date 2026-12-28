@@ -147,13 +147,25 @@ for (const viewport of [DESKTOP, PHONE])
       const tmp = await mkdtemp(resolve(tmpdir(), "accounts-test-"));
       t.after(() => rm(tmp, { recursive: true, force: true }));
       const plugins = [];
-      for (const id of ["accounts", "gmail", "calendar", "transcripts"]) {
+      for (const id of [
+        "accounts",
+        "gmail",
+        "calendar",
+        "transcripts",
+        "youtube/plugin",
+      ]) {
         const plugin = resolve(tmp, id);
         plugins.push(plugin);
         await cp(resolve(import.meta.dirname, "..", id), plugin, {
           recursive: true,
           filter: (f) => !f.endsWith("/node_modules"),
         });
+        if (id === "youtube/plugin") {
+          await writeFile(
+            resolve(plugin, "read.ts"),
+            `export function reader(){return async ({view})=>JSON.stringify(view==='status'?{error:'YouTube history not initialized; no export available'}:{coverage:{phase:'ready',as_of:'2026-03-01T10:00:00Z',stale:false},rows:[{videos:86,with_metadata:85,subscriptions:11,playlist_records:2,entries:30}]})}`,
+          );
+        }
         if (id === "transcripts") {
           const provider = resolve(plugin, "provider.ts");
           await writeFile(
@@ -193,6 +205,28 @@ for (const viewport of [DESKTOP, PHONE])
         await wait(
           `document.body.innerText.split('Not configured').length===4`,
         );
+        await wait(`document.body.innerText.includes('2 of 3 feeds current')`);
+        await click("Local Google exports");
+        await wait(
+          `document.body.innerText.includes('No import yet')&&document.body.innerText.includes('86 videos')`,
+        );
+        assert.ok(
+          await b.evaluate(
+            `Array.from(document.querySelectorAll('section')).filter(e=>e.textContent.includes('Allow direct requests')).every(e=>e.scrollWidth<=e.clientWidth+1)`,
+          ),
+        );
+        await b.evaluate(
+          `Array.from(document.querySelectorAll('label')).find(e=>e.textContent.includes('Allow direct requests for liked videos')).querySelector('input').click()`,
+        );
+        await wait(
+          `Array.from(document.querySelectorAll('label')).some(e=>e.textContent.includes('Allow direct requests for liked videos')&&!e.querySelector('input').checked&&!e.querySelector('input').disabled)`,
+        );
+        await click("Refresh sync status");
+        await wait(
+          `Array.from(document.querySelectorAll('label')).some(e=>e.textContent.includes('Allow direct requests for liked videos')&&!e.querySelector('input').checked)`,
+        );
+        await click("All accounts");
+        await wait(`document.body.innerText.includes('2 of 3 feeds current')`);
         await click("Show recent activity");
         await wait(
           `document.body.innerText.includes('Video Transcripts · cache')&&document.body.innerText.includes('Gmail · status')`,
